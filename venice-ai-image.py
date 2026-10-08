@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTextEdit,
@@ -95,6 +96,24 @@ class ImageModelOption:
         constraints = self.edit_constraints or {}
         fallback = 1 if constraints.get("combineImages") is False else 3
         return constraints.get("maxInputImages") or fallback
+
+
+class WidePopupComboBox(QComboBox):
+    """A normal-sized combo box whose opened list fits long item labels."""
+
+    def showPopup(self):
+        font_metrics = self.view().fontMetrics()
+        content_width = max(
+            (font_metrics.horizontalAdvance(self.itemText(index)) for index in range(self.count())),
+            default=0,
+        ) + 56
+
+        screen = self.screen() or QApplication.primaryScreen()
+        screen_limit = screen.availableGeometry().width() - 64 if screen else 900
+        popup_width = min(max(self.width(), 600, content_width), screen_limit)
+        self.view().setMinimumWidth(popup_width)
+        self.view().setTextElideMode(Qt.ElideNone)
+        super().showPopup()
 
 
 class VeniceAPIError(RuntimeError):
@@ -574,30 +593,31 @@ class ImageGenerationWindow(QMainWindow):
         self.settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
 
         self.setWindowTitle("Venice AI Image Generator")
-        self.resize(1280, 720)
+        self.resize(1180, 720)
         self.build_menu()
 
         self.api_key_edit = QLineEdit(get_venice_api_key() or "")
         self.api_key_edit.setEchoMode(QLineEdit.Password)
         self.api_key_edit.setPlaceholderText("VENICE_API_KEY")
 
-        self.model_combo = QComboBox()
+        self.model_combo = WidePopupComboBox()
         self.model_combo.setEditable(True)
         self.model_combo.addItem(DEFAULT_MODEL, ImageModelOption(DEFAULT_MODEL, DEFAULT_MODEL))
         self.model_combo.currentIndexChanged.connect(self.update_cost_estimate)
         self.model_combo.editTextChanged.connect(self.update_cost_estimate)
+        self.model_combo.currentTextChanged.connect(self.model_combo.setToolTip)
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.refresh_metadata)
 
         self.prompt_edit = QTextEdit()
         self.prompt_edit.setAcceptRichText(False)
-        self.prompt_edit.setMinimumHeight(150)
+        self.prompt_edit.setMinimumHeight(110)
         self.prompt_edit.setPlaceholderText("Describe the image to generate.")
 
         self.negative_prompt_edit = QTextEdit()
         self.negative_prompt_edit.setAcceptRichText(False)
-        self.negative_prompt_edit.setMaximumHeight(70)
+        self.negative_prompt_edit.setFixedHeight(58)
         self.negative_prompt_edit.setPlaceholderText("Optional negative prompt.")
 
         self.description_check = QCheckBox("Add PNG description metadata")
@@ -605,7 +625,7 @@ class ImageGenerationWindow(QMainWindow):
 
         self.description_edit = QTextEdit()
         self.description_edit.setAcceptRichText(False)
-        self.description_edit.setMaximumHeight(70)
+        self.description_edit.setFixedHeight(58)
         self.description_edit.setPlaceholderText("Description saved as PNG metadata when the output format is PNG.")
 
         self.style_combo = QComboBox()
@@ -715,7 +735,10 @@ class ImageGenerationWindow(QMainWindow):
 
         self.preview_label = QLabel("Generated image preview")
         self.preview_label.setAlignment(Qt.AlignCenter)
-        self.preview_label.setMinimumSize(320, 240)
+        self.preview_label.setMinimumSize(260, 160)
+        # Ignore a loaded pixmap's size hint so resizing cannot push the
+        # preview over the generated-files section below it.
+        self.preview_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
 
         self.metadata_label = QLabel("Embedded metadata")
         self.metadata_edit = QTextEdit()
@@ -725,12 +748,14 @@ class ImageGenerationWindow(QMainWindow):
         self.metadata_edit.hide()
 
         self.output_list = QListWidget()
+        self.output_list.setMinimumHeight(120)
         self.output_list.currentRowChanged.connect(self.preview_selected_image)
         self.output_list.itemDoubleClicked.connect(self.open_output_item)
 
         self.build_layout()
         self.apply_style()
         self.restore_settings()
+        self.fit_to_available_screen()
         self.update_description_controls()
         self.update_cost_estimate()
         # Automatically refresh model/style metadata on startup when an API key is available
@@ -770,25 +795,31 @@ class ImageGenerationWindow(QMainWindow):
 
     def build_layout(self):
         """Assemble the form and preview area."""
-        model_row = QHBoxLayout()
-        model_row.addWidget(self.model_combo, 1)
-        model_row.addWidget(self.refresh_button)
+        api_key_row = QHBoxLayout()
+        api_key_row.addWidget(self.api_key_edit, 1)
+        api_key_row.addWidget(self.refresh_button)
 
         output_row = QHBoxLayout()
         output_row.addWidget(self.output_dir_edit, 1)
         output_row.addWidget(self.output_dir_button)
 
         api_form = QFormLayout()
-        api_form.addRow("API key", self.api_key_edit)
-        api_form.addRow("Model", self.wrap_layout(model_row))
+        api_form.addRow("API key", self.wrap_layout(api_key_row))
+        api_form.addRow(QLabel("Model"))
+        api_form.addRow(self.model_combo)
 
         api_group = QGroupBox("Connection")
         api_group.setLayout(api_form)
 
-        prompt_form = QFormLayout()
-        prompt_form.addRow("Prompt", self.prompt_edit)
-        prompt_form.addRow("Negative", self.negative_prompt_edit)
-        prompt_form.addRow("Description", self.description_edit)
+        prompt_form = QVBoxLayout()
+        prompt_form.setContentsMargins(8, 8, 8, 8)
+        prompt_form.setSpacing(6)
+        prompt_form.addWidget(QLabel("Prompt"))
+        prompt_form.addWidget(self.prompt_edit)
+        prompt_form.addWidget(QLabel("Negative"))
+        prompt_form.addWidget(self.negative_prompt_edit)
+        prompt_form.addWidget(QLabel("Description"))
+        prompt_form.addWidget(self.description_edit)
 
         prompt_group = QGroupBox("Prompt")
         prompt_group.setLayout(prompt_form)
@@ -834,13 +865,15 @@ class ImageGenerationWindow(QMainWindow):
         output_group = QGroupBox("Output")
         output_group.setLayout(output_form)
 
-        toggles = QHBoxLayout()
-        toggles.addWidget(self.description_check)
-        toggles.addWidget(self.safe_mode_check)
-        toggles.addWidget(self.hide_watermark_check)
-        toggles.addWidget(self.enhance_prompt_check)
-        toggles.addWidget(self.embed_exif_check)
-        toggles.addStretch(1)
+        toggles = QGridLayout()
+        toggles.setHorizontalSpacing(16)
+        toggles.setVerticalSpacing(4)
+        toggles.addWidget(self.description_check, 0, 0)
+        toggles.addWidget(self.safe_mode_check, 0, 1)
+        toggles.addWidget(self.hide_watermark_check, 0, 2)
+        toggles.addWidget(self.enhance_prompt_check, 1, 0)
+        toggles.addWidget(self.embed_exif_check, 1, 1, 1, 2)
+        toggles.setColumnStretch(2, 1)
 
         controls = QHBoxLayout()
         controls.addWidget(self.generate_button)
@@ -857,35 +890,68 @@ class ImageGenerationWindow(QMainWindow):
         left_layout.addWidget(prompt_group, 1)
         left_layout.addWidget(self.reference_group)
         left_layout.addLayout(toggles)
-        left_layout.addWidget(self.progress)
-        left_layout.addWidget(self.status_label)
-        left_layout.addLayout(controls)
 
-        left = QWidget()
-        left.setLayout(left_layout)
+        left_contents = QWidget()
+        left_contents.setLayout(left_layout)
 
         left_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QScrollArea.NoFrame)
-        left_scroll.setWidget(left)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_scroll.setWidget(left_contents)
+
+        # Keep the primary action and feedback visible even when a short display
+        # needs to scroll the form above it.
+        left_panel_layout = QVBoxLayout()
+        left_panel_layout.setContentsMargins(0, 0, 0, 0)
+        left_panel_layout.addWidget(left_scroll, 1)
+        left_panel_layout.addWidget(self.progress)
+        left_panel_layout.addWidget(self.status_label)
+        left_panel_layout.addLayout(controls)
+
+        left_panel = QWidget()
+        left_panel.setLayout(left_panel_layout)
+
+        preview_layout = QVBoxLayout()
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.addWidget(self.preview_label, 1)
+        preview_layout.addWidget(self.metadata_label)
+        preview_layout.addWidget(self.metadata_edit)
+
+        preview_panel = QWidget()
+        preview_panel.setLayout(preview_layout)
+
+        files_layout = QVBoxLayout()
+        files_layout.setContentsMargins(0, 0, 0, 0)
+        files_layout.addWidget(QLabel("Generated files"))
+        files_layout.addWidget(self.output_list, 1)
+
+        files_panel = QWidget()
+        files_panel.setLayout(files_layout)
+
+        right_splitter = QSplitter(Qt.Vertical)
+        right_splitter.addWidget(preview_panel)
+        right_splitter.addWidget(files_panel)
+        right_splitter.setChildrenCollapsible(False)
+        right_splitter.setStretchFactor(0, 2)
+        right_splitter.setStretchFactor(1, 1)
+        right_splitter.setSizes((420, 220))
 
         right_layout = QVBoxLayout()
-        right_layout.addWidget(self.preview_label, 1)
-        right_layout.addWidget(self.metadata_label)
-        right_layout.addWidget(self.metadata_edit)
-        right_layout.addWidget(QLabel("Generated files"))
-        right_layout.addWidget(self.output_list)
+        right_layout.addWidget(right_splitter)
 
         right = QWidget()
         right.setLayout(right_layout)
+        right.setMinimumWidth(280)
         right.setMaximumWidth(560)
 
         splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(left_scroll)
+        splitter.addWidget(left_panel)
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 4)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes((980, 360))
+        splitter.setChildrenCollapsible(False)
+        splitter.setSizes((840, 340))
 
         layout = QVBoxLayout()
         layout.addWidget(splitter)
@@ -901,6 +967,32 @@ class ImageGenerationWindow(QMainWindow):
         widget.setLayout(layout)
         return widget
 
+    def fit_to_available_screen(self):
+        """Keep the normal window geometry usable on the current display."""
+        screen = QApplication.screenAt(self.geometry().center()) or QApplication.primaryScreen()
+        if screen is None:
+            return
+
+        available = screen.availableGeometry().adjusted(16, 16, -16, -16)
+        geometry = self.geometry()
+
+        if not self.settings.contains(WINDOW_GEOMETRY_SETTING):
+            geometry.setSize(
+                geometry.size().boundedTo(available.size())
+            )
+            geometry.moveCenter(available.center())
+        else:
+            if geometry.width() > available.width():
+                geometry.setWidth(available.width())
+            if geometry.height() > available.height():
+                geometry.setHeight(available.height())
+
+            left = min(max(geometry.left(), available.left()), available.right() - geometry.width() + 1)
+            top = min(max(geometry.top(), available.top()), available.bottom() - geometry.height() + 1)
+            geometry.moveTo(left, top)
+
+        self.setGeometry(geometry)
+
     def apply_style(self):
         """Apply dark GUI styling."""
         self.setStyleSheet(
@@ -909,7 +1001,7 @@ class ImageGenerationWindow(QMainWindow):
             QWidget {
                 background: #202124;
                 color: #f1f3f4;
-                font-size: 14px;
+                font-size: 13px;
             }
 
             QLineEdit,
@@ -921,7 +1013,7 @@ class ImageGenerationWindow(QMainWindow):
                 border: 1px solid #4b4f58;
                 border-radius: 4px;
                 color: #f1f3f4;
-                padding: 7px;
+                padding: 6px;
                 selection-background-color: #2f80ed;
             }
 
@@ -955,7 +1047,7 @@ class ImageGenerationWindow(QMainWindow):
                 border: 1px solid #5f6368;
                 border-radius: 4px;
                 color: #f1f3f4;
-                padding: 8px 14px;
+                padding: 7px 12px;
             }
 
             QPushButton:hover {
