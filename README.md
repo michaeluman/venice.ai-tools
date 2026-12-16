@@ -122,6 +122,10 @@ When pricing metadata is available, the tool estimates the total request cost fo
 
 Use the **Prompt** menu to save a complete prompt configuration as JSON, save the prompt text as TXT, or load either format. Window layout, generation controls, and recently used directories are persisted between runs.
 
+Use **Project → Save Project As…** to store the current destination directory and filename prefix in a project JSON file. **Open Project…** applies those settings, and **Close Project** restores the standalone output settings.
+
+To edit an image, select a model labeled **Image-to-image**. Use **Add Images…** to attach local files and **Add Character…** to pick from the Venice AI Video Project character library. Character descriptions are included in the edit prompt, and characters with an image contribute a reference. The request needs at least one image. Drag entries to reorder them so the first image is the base image. The model determines how many images the request can include.
+
 ## Video Generator
 
 <p align="center">
@@ -175,14 +179,14 @@ Vocal isolation and local speech-to-text are optional. Install their additional
 dependencies with `pip install -r requirements-music-video.txt`. Manual SRT
 import, editing, and export remain available without those packages.
 
-This application is intended for longer videos authored as individual cut-scenes:
+This application is intended for longer videos authored scene by scene:
 
 1. Enter a project name and choose a dedicated project directory.
-2. Select a soundtrack. FFprobe reads its duration and creates a queue of 30-second scenes. The final scene is rounded up to 10, 15, or 30 seconds, and the completed video is trimmed to the soundtrack.
+2. Select a soundtrack. FFprobe reads its duration and creates a scene queue. The completed video is trimmed to the soundtrack.
 3. Enter the overall visual style. It is prepended to every scene prompt.
 4. Create reusable characters with a name, text description, and optional reference image. Characters are stored in `~/.local/share/venice-ai-video/characters.json` and can be inspected, renamed, edited, or deleted.
 5. Select each queued scene, write its prompt, and check the characters appearing in it.
-6. Choose a live model that advertises 30-second generation. Reference-to-video models receive the checked character images; text-to-video models receive their descriptions.
+6. Choose a model. For **Image-to-video**, choose a **Starting image** or leave the field blank to generate it from the first scene. Use **Rebuild from Audio** to plan clips using the model's supported lengths. Each later scene starts from the prior scene's final frame. For independent 30-second scenes, **Reference-to-video** uses the checked character images and **Text-to-video** uses their descriptions.
 7. Select **Estimate Cost** to retrieve and display a live quote in Venice credits without queueing any video jobs.
 8. Enter/import lyrics, optionally isolate vocals with Demucs, create a timed SRT with faster-whisper, and review it in the editor.
 9. Optionally choose a 5–10 second still title card plus the subtitle font and size.

@@ -6,10 +6,10 @@ or align user-supplied lyrics, export SRT subtitles, prepend a still title card,
 generate or reuse Venice scenes, and optionally burn styled subtitles into a
 1920×1080 final render while retaining the original song mix.
 
-The tool is best suited to music videos, narrated visual sequences, trailers,
-and other projects that can be designed as independent 10-, 15-, or 30-second
-scenes. It does not carry the final frame of one scene into the next; continuity
-comes from your overall style, scene prompts, and character definitions.
+The tool supports music videos, narrated visual sequences, and trailers.
+Image-to-video starts from a still image and carries the final frame of each
+scene into the next. Text-to-video and Reference-to-video generate independent
+scenes using your overall style, scene prompts, and character definitions.
 
 ## 1. Requirements
 
@@ -49,21 +49,28 @@ python venice-ai-video-project.py
 ```
 
 When an API key is available, the application immediately loads current video
-models. Only text-to-video and reference-to-video models that advertise
-30-second generation are shown. Select **Refresh Models** to load the list
-again or to enter an API key.
+models. The list includes compatible Image-to-video models with advertised
+clip lengths, plus Text-to-video and Reference-to-video models that support
+30-second clips. Select **Tools → Refresh Models** to load the list again or to
+enter an API key.
 
 The window is divided into five tabs: **Project**, **Scenes & Characters**,
 **Music & Subtitles**, **Render**, and **Status**.
+Use the **New Project** button or **File → New Project** to start a blank
+project with one scene. The app asks before discarding unsaved edits when you
+start a new project or open an existing one.
 
 ## 3. Quick-start workflow
 
 1. Enter a short **Project name**, such as `tides-of-hate`.
 2. Choose a dedicated **Project directory**.
-3. Select **Choose Soundtrack...** and open the soundtrack. The scene queue is rebuilt
-   to cover its duration.
-4. Select a model. Use a reference-to-video model if you want to upload
-   character images; use a text-to-video model if descriptions are sufficient.
+3. Under **Video model**, select an **Image-to-video** model to continue scenes
+   from the preceding final frame. Choose a **Starting image**, or leave the
+   field blank to generate one from the first scene. For independent scenes,
+   choose **Reference-to-video** to use character images or **Text-to-video**
+   to use descriptions.
+4. Select **Choose Soundtrack...** and open the soundtrack. The scene queue is
+   rebuilt to cover its duration.
 5. Enter an **Overall video style**.
 6. Create any recurring characters in the character library.
 7. Work through the scene queue. Write a prompt for every scene and check the
@@ -74,7 +81,7 @@ The window is divided into five tabs: **Project**, **Scenes & Characters**,
    then choose subtitle font, size, and whether to burn captions.
 10. Review the audio option and select **Estimate Cost** to retrieve a live quote
    without generating any video.
-11. Save the editable project and select **Start Generation**.
+11. Select **File → Save Project**, then select **Start Generation**.
 12. Watch the status log. When generation finishes, the application reports the
    path of the completed MP4.
 
@@ -97,9 +104,11 @@ tides-of-hate.venice-video-project.json
 audio/song.mp3
 audio/song-vocals.wav
 audio/lyrics.txt
+images/starting-image.png
 images/title.png
 video/scenes/tides-of-hate-scene-1.mp4
 video/scenes/tides-of-hate-scene-2.mp4
+video/scenes/image-to-video/
 video/output/tides-of-hate.srt
 video/output/tides-of-hate.mp4
 video/output/tides-of-hate-captioned.mp4
@@ -114,13 +123,19 @@ is replaced by a new generation. The application asks before replacing an
 existing final project MP4. The editable JSON project is automatically saved
 immediately before generation.
 
+Image-to-video clips are stored in `video/scenes/image-to-video`. The app reuses
+the valid sequence from the first scene onward. Changing the starting image or
+editing a scene regenerates the affected scene and the scenes that follow it.
+Generated starting images are saved under `images/` and reused when the opening
+image request matches. The starting-image field stays blank in automatic mode.
+
 ### Soundtrack and automatic scene planning
 
 The soundtrack is optional for generation, but selecting one is the intended
 workflow. It must be an MP3 that FFprobe can read.
 
-When you choose a soundtrack, the application creates as many 30-second scenes
-as possible and rounds the remaining time up to a supported scene duration:
+For Text-to-video and Reference-to-video, the default plan uses 30-second scenes
+and rounds the remaining time up to 10, 15, or 30 seconds:
 
 | MP3 duration | Planned scenes |
 | --- | --- |
@@ -137,20 +152,22 @@ Selecting another MP3 or **Rebuild from Audio** rebuilds the scene durations.
 Existing prompts and character selections are preserved by scene position when
 possible. Extra old scenes are discarded; newly required scenes start empty.
 
-You may change a scene to 10, 15, or 30 seconds manually, add scenes, or remove
-scenes. The selected model must support every chosen duration. Manual changes
-also change the available visual length, so ensure the combined scene duration
-still covers the soundtrack.
+Image-to-video plans use the selected model's advertised clip lengths. If you
+switch models after selecting a soundtrack, choose **Rebuild from Audio** or
+adjust the durations under **Scenes & Characters**. Manual changes should leave
+enough visual footage to cover the soundtrack.
 
 ### Video model, resolution, and aspect ratio
 
-The model list comes from Venice at runtime, so its contents can change. Each
-entry is marked `[reference]` or `[text]`:
+The model list comes from Venice at runtime, so its contents can change.
 
-- A **reference** model receives the checked characters' reference images for
-  each scene, along with their written descriptions.
-- A **text** model receives the written prompt and character information, but
-  character images are not uploaded.
+- **Image-to-video** uses a supplied still or generates one from scene 1, the
+  overall style, and character descriptions. Each later scene starts from the
+  previous scene's final frame.
+- **Reference-to-video** receives the checked characters' reference images and
+  descriptions for each scene.
+- **Text-to-video** receives the written scene prompt and character
+  descriptions.
 
 The application automatically requests `1080p` and `16:9` when the selected
 model advertises them. Otherwise it uses the first resolution and aspect ratio
@@ -208,9 +225,10 @@ details, and an instruction not to render captions, logos, watermarks, or other
 visible text. These instructions improve consistency but cannot guarantee a
 particular model's output.
 
-Scenes are generated independently. If one scene must cut naturally into the
-next, describe the ending state in the first prompt and repeat the starting
-state in the next prompt.
+For independent scenes that need to cut naturally together, describe the
+ending state in the first prompt and repeat it as the starting state in the
+next prompt. In Image-to-video, describe the action that continues from the
+frame the application supplies.
 
 ## 6. Use the character library
 
@@ -256,6 +274,8 @@ default.
 - Enabled, without an MP3: the final video is silent.
 - Disabled, without an MP3: any audio in the generated clips is retained.
 
+When a title card is selected, retained scene audio starts after the card.
+
 The current generator deliberately does not request audio in the Venice scene
 payload because audio support varies by model. Consequently, mixing has an
 effect only when the returned clips actually contain audio.
@@ -280,14 +300,20 @@ SRT remain available even when a captioned MP4 is produced.
 
 ## 8. Save and load editable projects
 
-Select **Save Project** to write a JSON project document. It records the project
-name, project directory, soundtrack path and measured duration, audio choice,
-selected model ID, overall style, all scene data, lyrics and processing paths,
-title-card settings, and subtitle font/size. Version-2 resource paths inside the
-project are saved relative to the project root. Existing version-1 JSON files
-continue to load and are upgraded when next saved.
+Select **File → Save Project** to write a JSON project document. For a new project,
+the first manual save asks for a filename. Later saves overwrite that file
+directly. After **File → Open Project…**, saves overwrite the file you opened.
+Starting generation also saves to the active project file. If you start
+generation before saving, it creates the project file in the project directory.
 
-Select **Load Project** to restore those fields. Character definitions are not
+The project file records the project name, project directory, soundtrack path
+and measured duration, audio choice,
+selected model ID, starting image, overall style, all scene data, lyrics and
+processing paths, title-card settings, and subtitle font/size. Version-2
+resource paths inside the project are saved relative to the project root.
+Existing version-1 JSON files continue to load and are upgraded when next saved.
+
+Select **File → Open Project…** to restore those fields. Character definitions are not
 embedded in the project; loaded scenes resolve character names against the
 separate shared character library. Keep that library and all referenced image
 and audio files available if you move a project to another machine.
@@ -320,11 +346,13 @@ adds it to the status log. The quote endpoint
 returns USD; the tool converts it at Venice's documented account-credit value
 of 1 credit = $1, so the numeric value is unchanged.
 
-An estimate requires a live model and supported scene durations, but does not
-require completed prompts, a project name, an output directory, or local media
-files. Quotes are informational and the amount ultimately charged by Venice may
-differ. Change the model or scene plan and select **Estimate Cost** again to get
-an updated total. The estimate logged automatically when generation starts uses
+An estimate requires a live model and supported scene durations. Image-to-video
+models with automatic aspect ratio can use a supplied or cached starting image
+in the quote. Generating a new starting image is a separate Venice charge
+outside the video quote.
+Quotes are informational and the amount ultimately charged by Venice may differ.
+Change the model or scene plan and select **Estimate Cost** again to get an
+updated total. The estimate logged automatically when generation starts uses
 the same credit format.
 
 Before selecting **Start Generation**, confirm that:
@@ -332,13 +360,15 @@ Before selecting **Start Generation**, confirm that:
 - The project has a valid name and output directory.
 - Every scene has a prompt.
 - A live model is selected and supports every scene duration.
-- Referenced audio and image files still exist.
+- Referenced audio and image files still exist. Leave **Starting image** blank
+  to generate the opening frame automatically.
 - Each reference-model scene is within the model's image limit.
 - You are willing to replace the final project video if prompted.
 
-At the start of a build, the application saves the project JSON and validates
-all existing scene MP4s. It asks Venice for a cost quote only for scenes that
-still require generation. The total is displayed in the status log. If the
+At the start of a build, the application opens **Status**, checks existing
+scene MP4s in the background, and saves the project JSON. It asks Venice for a
+cost quote only for scenes that still require generation. The total is displayed
+in the status log. If the
 quote service is unavailable, generation continues and the log says that the
 estimate is unavailable.
 
@@ -348,7 +378,8 @@ The application then processes each scene in order:
    within one second of the planned duration.
 2. Otherwise, compose the full prompt from the overall style, selected characters, and
    scene prompt.
-3. Upload applicable reference images as data URLs.
+3. Supply the starting frame for Image-to-video or upload applicable character
+   references for Reference-to-video.
 4. Queue the scene with Venice and poll until it completes.
 5. Download and validate the scene MP4 in `video/scenes`.
 6. Join all scene files with FFmpeg.
@@ -358,9 +389,10 @@ The application then processes each scene in order:
 9. Optionally burn the approved SRT with the selected font and size.
 10. Validate and save outputs in `video/output`.
 
-The progress bar counts completed scenes. The status log shows the model,
-duration plan, estimate, queue progress, and paths of completed files. While a
-worker is active, all controls except **Cancel Generation** are disabled.
+The progress bar counts completed scenes. The status log stays interactive while
+the project renders, and shows the model, duration plan, estimate, queue
+progress, and paths of completed files. Project editing is paused during the
+render. Use **Cancel Generation** to stop the run.
 Cancellation stops remaining work and removes `tmp`. If a billed Venice request
 has already been queued, the confirmation dialog warns that stopping locally
 may not prevent that request from being billed. Successfully downloaded scene
@@ -395,21 +427,20 @@ resubmitted with the required consent record.
 
 ### No models appear
 
-Check the API key and network connection, then select **Refresh Models**. The
-tool only accepts models whose live metadata identifies text-to-video or
-reference-to-video support and includes a 30-second duration. A model available
-elsewhere may therefore be absent from this list.
+Check the API key and network connection, then select **Tools → Refresh Models**. The
+tool accepts single-starting-frame Image-to-video models with advertised clip
+lengths and Text-to-video or Reference-to-video models that offer 30-second clips.
 
-### “Refresh and select a current 30-second video model”
+### “Refresh and select a current video model”
 
 The text initially visible in the model box is not a loaded model record. Use
-**Refresh Models**, wait for the completion message, and choose an entry.
+**Tools → Refresh Models**, wait for the completion message, and choose an entry.
 
 ### A scene duration is unsupported
 
 Select another model or change that scene to one of the durations advertised by
-the model. Although the editor offers 10, 15, and 30 seconds, a particular model
-may support only some of them.
+the model. For Image-to-video, **Rebuild from Audio** updates the full scene plan
+to match the selected model.
 
 ### FFmpeg or FFprobe is missing
 

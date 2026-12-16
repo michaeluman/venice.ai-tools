@@ -515,8 +515,8 @@ def make_title_clip(image_path, output_path, duration, cancel_event=None):
     return output_path
 
 
-def prepend_title_card(input_video, image_path, output_path, duration, cancel_event=None):
-    """Prepend a 1920x1080 still title card and normalize the video to H.264."""
+def prepend_title_card(input_video, image_path, output_path, duration, cancel_event=None, *, preserve_audio=False):
+    """Prepend a 1920x1080 title card, delaying any retained scene audio."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg was not found on PATH.")
@@ -551,7 +551,15 @@ def prepend_title_card(input_video, image_path, output_path, duration, cancel_ev
         filter_graph,
         "-map",
         "[outv]",
-        "-an",
+    ]
+    if preserve_audio:
+        delay_ms = round(duration * 1000)
+        command.extend([
+            "-map", "1:a?",
+            "-af", f"aresample=async=1:first_pts=0,adelay={delay_ms}:all=1,apad",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-shortest",
+        ])
+    command.extend([
         "-c:v",
         "libx264",
         "-preset",
@@ -563,13 +571,13 @@ def prepend_title_card(input_video, image_path, output_path, duration, cancel_ev
         "-movflags",
         "+faststart",
         output_path,
-    ]
+    ])
     run_cancellable(command, cancel_event)
     return output_path
 
 
-def normalize_video_1080p(input_video, output_path, cancel_event=None):
-    """Normalize a video to 1920x1080 H.264 without retaining its audio."""
+def normalize_video_1080p(input_video, output_path, cancel_event=None, *, preserve_audio=False):
+    """Normalize a video to 1920x1080 H.264 and optionally copy its audio."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg was not found on PATH.")
@@ -584,7 +592,12 @@ def normalize_video_1080p(input_video, output_path, cancel_event=None):
         input_video,
         "-vf",
         "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p",
-        "-an",
+        "-map",
+        "0:v:0",
+    ]
+    if preserve_audio:
+        command.extend(["-map", "0:a?", "-c:a", "copy"])
+    command.extend([
         "-c:v",
         "libx264",
         "-preset",
@@ -594,6 +607,6 @@ def normalize_video_1080p(input_video, output_path, cancel_event=None):
         "-movflags",
         "+faststart",
         output_path,
-    ]
+    ])
     run_cancellable(command, cancel_event)
     return output_path

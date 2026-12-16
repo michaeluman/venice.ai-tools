@@ -170,16 +170,20 @@ def scene_duration_matches(actual_seconds, expected_seconds, tolerance=SCENE_DUR
     return abs(float(actual_seconds) - float(expected_seconds)) <= float(tolerance)
 
 
-def plan_scene_durations(audio_seconds):
-    """Plan 30-second scenes and round the tail to 10, 15, or 30 seconds."""
+def plan_scene_durations(audio_seconds, supported_durations=TAIL_DURATIONS):
+    """Use the longest supported scenes and round the tail up as needed."""
     seconds = float(audio_seconds)
     if seconds <= 0:
         raise ValueError("Audio duration must be positive.")
-    full_scenes = int(seconds // 30)
-    remainder = seconds - (full_scenes * 30)
-    durations = [30] * full_scenes
+    supported = sorted(set(supported_durations))
+    if not supported or supported[0] <= 0:
+        raise ValueError("The selected model has no supported scene durations.")
+    longest = supported[-1]
+    full_scenes = int(seconds // longest)
+    remainder = seconds - (full_scenes * longest)
+    durations = [longest] * full_scenes
     if remainder > 0.05 or not durations:
-        tail = next((value for value in TAIL_DURATIONS if remainder <= value), 30)
+        tail = next(value for value in supported if remainder <= value)
         durations.append(tail)
     return durations
 
@@ -193,8 +197,8 @@ def project_slug(value):
     return slug
 
 
-def build_scene_prompt(overall_style, scene, characters, model_id):
-    """Compose the complete prompt sent for one scene."""
+def build_scene_prompt(overall_style, scene, characters, model_id, *, include_reference_images=True):
+    """Compose one scene prompt, using image tags when references are supplied."""
     character_map = {character.name: character for character in characters}
     selected = [
         character_map[name]
@@ -211,7 +215,7 @@ def build_scene_prompt(overall_style, scene, characters, model_id):
             detail = character.name
             if character.description:
                 detail += ": " + character.description
-            if character.image_path:
+            if include_reference_images and character.image_path:
                 tag = f"<Image {image_index}>" if "seedance" in model_id.lower() else f"@Image{image_index}"
                 detail += f". Match identity and appearance to {tag}."
                 image_index += 1

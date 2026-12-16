@@ -16,8 +16,10 @@ from modules.music_video import (
     align_lyrics_to_words,
     cues_from_words,
     format_srt,
+    normalize_video_1080p,
     offset_cues,
     parse_srt,
+    prepend_title_card,
     resolve_project_path,
     run_cancellable,
     stored_project_path,
@@ -141,6 +143,30 @@ class MusicVideoTests(unittest.TestCase):
         value = subtitle_filter("lyrics.srt", "Noto Sans", 500)
         self.assertIn("FontName=Noto Sans", value)
         self.assertIn("FontSize=144", value)
+
+    @patch("modules.music_video.shutil.which", return_value="/usr/bin/ffmpeg")
+    @patch("modules.music_video.run_cancellable")
+    def test_title_card_delays_retained_scene_audio(self, run, _which):
+        """The audio from the video input starts when the title card ends."""
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "titled.mp4"
+            prepend_title_card("scenes.mp4", "title.png", output, 7, preserve_audio=True)
+        command = run.call_args.args[0]
+        self.assertIn("1:a?", command)
+        self.assertIn("adelay=7000:all=1", command[command.index("-af") + 1])
+
+    @patch("modules.music_video.shutil.which", return_value="/usr/bin/ffmpeg")
+    @patch("modules.music_video.run_cancellable")
+    def test_normalization_can_retain_scene_audio(self, run, _which):
+        """Normalization can copy the original audio alongside the new video."""
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "normalized.mp4"
+            normalize_video_1080p("scenes.mp4", output, preserve_audio=True)
+            command = run.call_args.args[0]
+            self.assertIn("0:a?", command)
+            self.assertEqual(command[command.index("-c:a") + 1], "copy")
+            normalize_video_1080p("scenes.mp4", output)
+            self.assertNotIn("0:a?", run.call_args.args[0])
 
     def test_cancellable_process_stops_when_event_is_set(self):
         cancel_event = threading.Event()

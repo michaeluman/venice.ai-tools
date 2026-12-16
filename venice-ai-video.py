@@ -1806,8 +1806,8 @@ Original video concept:
         return f"data:{mime_type};base64,{encoded}"
 
     @staticmethod
-    def extract_final_frame(video_path, output_path):
-        """Extract a frame near the end of a video for the next segment."""
+    def extract_final_frame(video_path, output_path, *, exact=False):
+        """Extract a continuation frame, optionally using the last decoded frame."""
         ffmpeg_path = shutil.which("ffmpeg")
 
         if not ffmpeg_path:
@@ -1828,6 +1828,7 @@ Original video concept:
                 str(video_path),
                 "-map",
                 "0:v:0",
+                *(["-vf", "reverse"] if exact else []),
                 "-frames:v",
                 "1",
                 "-q:v",

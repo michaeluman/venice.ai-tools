@@ -38,6 +38,11 @@ class VideoProjectTests(unittest.TestCase):
             with self.subTest(duration=duration):
                 self.assertEqual(plan_scene_durations(duration), expected)
 
+    def test_audio_duration_plan_with_model_lengths(self):
+        """Image models can plan a soundtrack using clips shorter than 30 seconds."""
+        self.assertEqual(plan_scene_durations(12, (2, 5)), [5, 5, 2])
+        self.assertEqual(plan_scene_durations(2.1, (2, 5)), [5])
+
     def test_project_slug(self):
         self.assertEqual(project_slug(" Tides of Hate! "), "Tides-of-Hate")
         with self.assertRaises(ValueError):
