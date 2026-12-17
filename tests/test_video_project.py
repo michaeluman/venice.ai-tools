@@ -1,5 +1,6 @@
-"""Tests for video-project planning and prompt composition."""
+"""Tests for video-project creation, planning, and prompt composition."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,8 +11,10 @@ from modules.video_project import (
     Character,
     Scene,
     build_scene_prompt,
+    create_project_document,
     load_characters,
     mux_project_audio,
+    new_project_paths,
     plan_scene_durations,
     probe_video_duration,
     project_slug,
@@ -21,6 +24,54 @@ from modules.video_project import (
 
 
 class VideoProjectTests(unittest.TestCase):
+    """Exercise the data and media helpers shared by the project editor."""
+
+    def test_create_project_organizes_loose_assets_without_overwriting(self):
+        """Keep existing files, move loose assets, and save remapped paths."""
+        with tempfile.TemporaryDirectory() as parent:
+            paths, project_file = new_project_paths(parent, "Northern Lights")
+            paths.images.mkdir(parents=True)
+            (paths.images / "title.png").write_bytes(b"existing")
+            source = paths.root / "title.png"
+            source.write_bytes(b"selected")
+            (paths.root / "lyrics.txt").write_text("First line", encoding="utf-8")
+            (paths.root / "notes.json").write_text("{}", encoding="utf-8")
+            (paths.root / "Northern-Lights-scene-1.mp4").touch()
+            payload = {"audio_path": "", "starting_image_path": str(source),
+                       "music_video": {"title_image_path": str(source)}}
+
+            self.assertEqual(create_project_document(paths, project_file, payload, organize_assets=True), [])
+
+            self.assertFalse(source.exists())
+            self.assertEqual((paths.images / "title.png").read_bytes(), b"existing")
+            self.assertEqual((paths.images / "title-2.png").read_bytes(), b"selected")
+            self.assertTrue((paths.audio / "lyrics.txt").is_file())
+            self.assertTrue((paths.metadata / "notes.json").is_file())
+            self.assertTrue((paths.scenes / "Northern-Lights-scene-1.mp4").is_file())
+            saved = json.loads(project_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["starting_image_path"], "images/title-2.png")
+            self.assertEqual(saved["music_video"]["title_image_path"], "images/title-2.png")
+            with self.assertRaises(FileExistsError):
+                new_project_paths(parent, "Northern Lights")
+
+    def test_failed_project_publication_preserves_original_assets(self):
+        """Keep originals even if another writer has already created the manifest."""
+        with tempfile.TemporaryDirectory() as parent:
+            paths, project_file = new_project_paths(parent, "Overlap")
+            paths.root.mkdir()
+            source = paths.root / "lyrics.txt"
+            source.write_text("First line", encoding="utf-8")
+            project_file.write_text("{}", encoding="utf-8")
+            payload = {"audio_path": "", "starting_image_path": "",
+                       "music_video": {"title_image_path": ""}}
+
+            with self.assertRaises(FileExistsError):
+                create_project_document(paths, project_file, payload, organize_assets=True)
+
+            self.assertEqual(set(paths.root.iterdir()), {source, project_file})
+            self.assertEqual(project_file.read_text(encoding="utf-8"), "{}")
+            self.assertEqual(source.read_text(encoding="utf-8"), "First line")
+
     def test_audio_duration_plan(self):
         cases = {
             5.1: [10],

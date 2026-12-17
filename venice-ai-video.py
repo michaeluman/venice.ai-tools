@@ -2011,10 +2011,17 @@ Original video concept:
         if reference_data_urls:
             payload[self.reference_image_payload_key()] = reference_data_urls
 
+        self.queue_video_segment(segment, output_path, payload)
+
+    def queue_video_segment(self, segment, output_path, payload):
+        """Submit a prepared video request and retrieve its clip."""
+        self.check_cancelled()
+        label = f"Segment {segment.number}" if segment.number else "Title card"
+        progress = max(0, segment.number - 1)
         self.progress.emit(
-            segment.number - 1,
+            progress,
             (
-                f"Queue payload for segment {segment.number}: "
+                f"{label} queue payload: "
                 f"{self.describe_payload(payload)}"
             ),
         )
@@ -2030,9 +2037,9 @@ Original video concept:
                 raise
 
             self.progress.emit(
-                segment.number - 1,
+                progress,
                 (
-                    f"Segment {segment.number}: Seedance face-media "
+                    f"{label}: Seedance face-media "
                     "consent is required before queuing."
                 ),
             )
@@ -2050,9 +2057,9 @@ Original video concept:
                 self.seedance_consent_payload()
             )
             self.progress.emit(
-                segment.number - 1,
+                progress,
                 (
-                    f"Segment {segment.number}: consent confirmed; "
+                    f"{label}: consent confirmed; "
                     "resubmitting queue request."
                 ),
             )
@@ -2067,10 +2074,10 @@ Original video concept:
         # model values, so keep the submitted Venice model ID.
         if self.model_settings.get("draft") and queue_id:
             self.progress.emit(
-                segment.number - 1,
-                f"Segment {segment.number} draft ID: {queue_id}",
+                progress,
+                f"{label} draft ID: {queue_id}",
             )
-        queued_model = self.video_model
+        queued_model = payload["model"]
         queued_download_url = self.get_download_url(
             queue_data
         )
@@ -2090,9 +2097,9 @@ Original video concept:
             )
 
         self.progress.emit(
-            segment.number - 1,
+            progress,
             (
-                f"Segment {segment.number} queued. "
+                f"{label} queued. "
                 f"Queue ID: {queue_id}"
             ),
         )

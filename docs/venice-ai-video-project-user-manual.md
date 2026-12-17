@@ -2,7 +2,7 @@
 
 `venice-ai-video-project.py` is a desktop application for making a multi-scene
 music video whose length follows a soundtrack. It can isolate vocals, transcribe
-or align user-supplied lyrics, export SRT subtitles, prepend a still title card,
+or align user-supplied lyrics, export SRT subtitles, prepend a still or generated title card,
 generate or reuse Venice scenes, and optionally burn styled subtitles into a
 1920×1080 final render while retaining the original song mix.
 
@@ -48,41 +48,43 @@ Run this command from the repository root:
 python venice-ai-video-project.py
 ```
 
-When an API key is available, the application immediately loads current video
-models. The list includes compatible Image-to-video models with advertised
-clip lengths, plus Text-to-video and Reference-to-video models that support
-30-second clips. Select **Tools → Refresh Models** to load the list again or to
-enter an API key.
+At startup, choose **New Project** or **Open Project…**. The new-project wizard
+asks for a parent directory and project name first. It remembers the parent
+directory and creates a subfolder named after the project. Describe the overall
+video style, choose a renderer and its settings, then add media on the final page. **Create Project** saves
+the project and opens it in the editor.
+
+With an API key, the renderer page loads models and their advertised settings
+from Venice. Choose **Refresh Models…** in the wizard or **Tools → Refresh
+Models** in the editor to enter a key or fetch the catalog again. You can set up
+a project offline with the built-in default and refresh before rendering.
 
 The window is divided into five tabs: **Project**, **Scenes & Characters**,
 **Music & Subtitles**, **Render**, and **Status**.
-Use the **New Project** button or **File → New Project** to start a blank
-project with one scene. The app asks before discarding unsaved edits when you
-start a new project or open an existing one.
+Use the **New Project** button or **File → New Project…** to reopen the wizard.
+The app asks before discarding unsaved edits when you start or open a project.
 
 ## 3. Quick-start workflow
 
-1. Enter a short **Project name**, such as `tides-of-hate`.
-2. Choose a dedicated **Project directory**.
-3. Under **Video model**, select an **Image-to-video** model to continue scenes
-   from the preceding final frame. Choose a **Starting image**, or leave the
-   field blank to generate one from the first scene. For independent scenes,
-   choose **Reference-to-video** to use character images or **Text-to-video**
-   to use descriptions.
-4. Select **Choose Soundtrack...** and open the soundtrack. The scene queue is
-   rebuilt to cover its duration.
-5. Enter an **Overall video style**.
-6. Create any recurring characters in the character library.
-7. Work through the scene queue. Write a prompt for every scene and check the
+1. Choose **New Project**, select a parent directory, and enter a project name.
+2. Describe the overall visual style, then choose a video model, resolution,
+   aspect ratio, and maximum segment length.
+   **Image-to-video** continues scenes from the preceding final frame.
+   **Reference-to-video** uses character images, and **Text-to-video** uses
+   character descriptions.
+3. For Image-to-video, select a starting image or choose to generate one from
+   the first scene at render time. Optionally add a title card, a title caption,
+   and an MP3 or WAV soundtrack. Set whether to remove audio from generated clips
+   and select **Create Project**.
+4. Create any recurring characters in the character library.
+5. Work through the scene queue. Write a prompt for every scene and check the
    characters that appear in it.
-8. In **Music & Subtitles**, enter/import the actual sung lyrics. Select
+6. In **Music & Subtitles**, enter or import the actual sung lyrics. Select
    **Extract Vocals**, then **Transcribe / Align SRT**, and review the editable SRT.
-9. In **Render**, optionally select a title image and its 5–10 second duration,
-   then choose subtitle font, size, and whether to burn captions.
-10. Review the audio option and select **Estimate Cost** to retrieve a live quote
-   without generating any video.
-11. Select **File → Save Project**, then select **Start Generation**.
-12. Watch the status log. When generation finishes, the application reports the
+7. In **Render**, choose subtitle font, size, and whether to burn song captions.
+8. Select **Estimate Cost** to quote pending scenes without generating video.
+9. Select **File → Save Project**, then select **Start Generation**.
+10. Watch the status log. When generation finishes, the application reports the
    path of the completed MP4.
 
 Generation can take a long time because scenes are submitted and completed one
@@ -92,9 +94,11 @@ at a time. The application must remain open until the project finishes.
 
 ### Project name and output directory
 
-The project name becomes the filename prefix. Spaces and unsafe filename
-characters are converted to hyphens when generation begins. For example,
-`Tides of Hate!` becomes `Tides-of-Hate`.
+The project name determines the new folder and filename prefix. The wizard
+converts spaces and unsafe filename characters to hyphens. If the folder
+already exists, the wizard asks before organizing recognizable loose images,
+audio, video, subtitle, and JSON metadata files. Files with the same name get a
+numeric suffix. Use **Open Project…** if the folder already has a project file.
 
 For a project whose resulting prefix is `tides-of-hate`, the project directory
 contains:
@@ -112,10 +116,12 @@ video/scenes/image-to-video/
 video/output/tides-of-hate.srt
 video/output/tides-of-hate.mp4
 video/output/tides-of-hate-captioned.mp4
+metadata/
 tmp/                                  # removed after each run
 ```
 
-Scene MP4s are retained after a successful build. If any of these video files
+Scene MP4s are retained after a successful build. New projects keep generated
+independent scenes in subfolders based on model and framing. If any of these video files
 already exist, the application checks them with FFprobe before requesting that
 scene again. A file that contains a video stream and is within one second of
 the scene's planned duration is reused; an unreadable or incorrectly timed file
@@ -131,13 +137,12 @@ image request matches. The starting-image field stays blank in automatic mode.
 
 ### Soundtrack and automatic scene planning
 
-The soundtrack is optional for generation, but selecting one is the intended
-workflow. It must be an MP3 that FFprobe can read.
+The soundtrack is optional. Use an MP3 or WAV file that FFprobe can read.
 
-For Text-to-video and Reference-to-video, the default plan uses 30-second scenes
-and rounds the remaining time up to 10, 15, or 30 seconds:
+Scene planning uses the model's supported clip lengths up to the chosen maximum.
+For a model offering 10, 15, and 30 seconds with a maximum of 30 seconds:
 
-| MP3 duration | Planned scenes |
+| Soundtrack duration | Planned scenes |
 | --- | --- |
 | 5 seconds | 10 seconds |
 | 12 seconds | 15 seconds |
@@ -145,15 +150,15 @@ and rounds the remaining time up to 10, 15, or 30 seconds:
 | 44 seconds | 30 + 15 seconds |
 | 61 seconds | 30 + 30 + 10 seconds |
 
-The generated visual track may therefore be slightly longer than the MP3. The
+The generated visual track may therefore be slightly longer than the soundtrack. The
 final mux trims it to the exact soundtrack duration.
 
-Selecting another MP3 or **Rebuild from Audio** rebuilds the scene durations.
+Selecting another soundtrack or **Rebuild from Audio** rebuilds the scene durations.
 Existing prompts and character selections are preserved by scene position when
 possible. Extra old scenes are discarded; newly required scenes start empty.
 
-Image-to-video plans use the selected model's advertised clip lengths. If you
-switch models after selecting a soundtrack, choose **Rebuild from Audio** or
+If you switch models or change the maximum segment length after selecting a
+soundtrack, choose **Rebuild from Audio** or
 adjust the durations under **Scenes & Characters**. Manual changes should leave
 enough visual footage to cover the soundtrack.
 
@@ -169,10 +174,10 @@ The model list comes from Venice at runtime, so its contents can change.
 - **Text-to-video** receives the written scene prompt and character
   descriptions.
 
-The application automatically requests `1080p` and `16:9` when the selected
-model advertises them. Otherwise it uses the first resolution and aspect ratio
-advertised by that model. There are no manual resolution or aspect-ratio
-controls in this tool.
+Choose **Generation resolution**, **Aspect ratio**, and **Maximum segment
+length** in the wizard or **Project** tab. The defaults are `1080p` and `16:9`
+when supported, along with the longest advertised clip length. New projects
+keep the generated frame dimensions in the final export, including title cards.
 
 The default model name shown before a successful refresh is only a placeholder.
 You must refresh and select a live model before generation.
@@ -264,17 +269,35 @@ breaks the reference until the character record is updated.
 
 ## 7. Choose the final audio behavior
 
-**Remove generated clip audio; use MP3 as the stereo soundtrack** is enabled by
-default.
+**Remove audio from generated clips** is enabled by default.
 
-- Enabled, with an MP3: model audio is discarded and the MP3 becomes a stereo
-  AAC track. The final video is trimmed to the MP3 duration.
-- Disabled, with an MP3: model audio and the MP3 are mixed at their existing
+- With a soundtrack and removal enabled, the soundtrack becomes a stereo
+  AAC track. The final video is trimmed to the soundtrack duration plus any title card.
+- With a soundtrack and removal disabled, clip audio and the soundtrack are mixed at their existing
   levels into stereo AAC. The tool does not provide volume controls or ducking.
-- Enabled, without an MP3: the final video is silent.
-- Disabled, without an MP3: any audio in the generated clips is retained.
+- Without a soundtrack and with removal enabled, the final video is silent.
+- Without a soundtrack and with removal disabled, the video retains any clip audio.
 
 When a title card is selected, retained scene audio starts after the card.
+
+### Title cards
+
+In **Project media**, enable **Add an opening title card** and choose **Still
+image** or **Generate a video**. For a still, provide an image or leave the
+field blank to generate one with `venice-sd35` from the **Overall video style**.
+For a video title, choose a Text-to-video model and a supported duration. It
+also uses the overall style as its prompt.
+
+When you open a saved project with an enabled title, the app reuses its title
+file or prepares the missing media in the background. The filename appears in
+**Render**, where **Preview Title Card** opens the still or video in your
+default viewer. After choosing **Generated still image** in **Render**, select
+**Generate Title Image** to prepare and preview it before the full render.
+**Start Generation** also prepares the title if needed.
+**Estimate Cost** includes an uncached title video and flags a generated still
+as a separate image charge. The title caption appears over the title, and the
+soundtrack and generated song subtitles start after it. You can change the title
+settings in **Render** after project creation.
 
 The current generator deliberately does not request audio in the Venice scene
 payload because audio support varies by model. Consequently, mixing has an
@@ -284,31 +307,40 @@ effect only when the returned clips actually contain audio.
 
 In **Music & Subtitles**, enter the actual sung lyrics with one intended cue per
 line, or leave the editor empty to use speech-to-text wording as a draft.
+Choose a `.txt` or `.md` lyrics file on the wizard's **Project media** page to
+prefill the editor. Markdown imports remove formatting, headings, bracketed
+directions such as `[Chorus]`, metadata lines such as `**Style:**`, and trailing
+backslashes. You can also use **Import Lyrics** in the editor to load a file
+after project creation.
 **Extract Vocals** runs Demucs locally and retains `audio/<song>-vocals.wav`.
-**Transcribe / Align SRT** runs faster-whisper on that stem. When lyrics were
-entered, their text remains authoritative and only the word timestamps are used
-for timing. Review every cue, especially repeated choruses and instrumental
-breaks. Use **Import SRT** or **Export Edited SRT** for a fully manual workflow.
+Select **Open in Audacity** beside **Vocal stem** to edit that WAV. Silence
+unwanted passages to preserve timing, then export the edited WAV over the same
+file before running **Transcribe / Align SRT**.
+**Transcribe / Align SRT** runs faster-whisper on that stem. It makes a second
+pass over audible gaps in the vocal transcript with the voice activity filter
+disabled. It saves the SRT and records its path in the project as soon as it
+finishes. When lyrics were entered, their text remains authoritative and only
+the word timestamps are used for timing. Review every cue, especially repeated
+choruses and instrumental breaks. Use **Import SRT** or **Export Edited SRT**
+for a fully manual workflow.
 
 The isolated vocal is never used as final program audio. Rendering always uses
 the original imported song. When a title card is selected, automatic SRT cues
 are offset by its duration because the title precedes the song.
 
-In **Render**, select an installed font and size. Subtitle burn-in requires an
-FFmpeg build with the libass `subtitles` filter. The uncaptioned MP4 and sidecar
-SRT remain available even when a captioned MP4 is produced.
+In **Render**, select an installed font and size. A title caption is displayed
+for the title-card duration. Title captions and song subtitle burn-in require
+an FFmpeg build with the libass `subtitles` filter. The base MP4 and sidecar
+song SRT remain available when a version with song subtitles is produced.
 
 ## 8. Save and load editable projects
 
-Select **File → Save Project** to write a JSON project document. For a new project,
-the first manual save asks for a filename. Later saves overwrite that file
-directly. After **File → Open Project…**, saves overwrite the file you opened.
-Starting generation also saves to the active project file. If you start
-generation before saving, it creates the project file in the project directory.
+The wizard writes `<project>.venice-video-project.json` in the new project folder.
+**File → Save Project** and **Start Generation** save to the active project file.
 
 The project file records the project name, project directory, soundtrack path
 and measured duration, audio choice,
-selected model ID, starting image, overall style, all scene data, lyrics and
+selected model and renderer settings, starting image, overall style, all scene data, lyrics and
 processing paths, title-card settings, and subtitle font/size. Version-2
 resource paths inside the project are saved relative to the project root.
 Existing version-1 JSON files continue to load and are upgraded when next saved.
@@ -336,24 +368,23 @@ work before generation.
 
 ### Estimate cost before generation
 
-Select **Estimate Cost** to quote the scenes that still require generation
-without saving the project, creating output files, or queueing video jobs. The
-tool first scans the expected scene files again, then requests one live Venice
-quote per missing or invalid scene using the selected model, scene duration,
-and the resolution and aspect ratio that generation will use. Reusable scenes
-cost zero and are excluded. The tool displays the total in Venice credits and
-adds it to the status log. The quote endpoint
-returns USD; the tool converts it at Venice's documented account-credit value
-of 1 credit = $1, so the numeric value is unchanged.
+The bottom status bar shows the current render estimate in USD and the
+account's reported USD, DIEM, and bundled credit balances. The balances refresh
+in the background and after generation. Use **Tools → Refresh Balance** for a
+fresh lookup.
+
+The render estimate refreshes after relevant edits. Select **Estimate Cost**
+for the quote details. Pricing uses the selected model, clip duration,
+resolution, and aspect ratio for media that still needs to be generated.
+Reusable files are excluded. The estimate requests quotes and model pricing
+without queueing video jobs.
 
 An estimate requires a live model and supported scene durations. Image-to-video
 models with automatic aspect ratio can use a supplied or cached starting image
-in the quote. Generating a new starting image is a separate Venice charge
-outside the video quote.
+in the quote. Still images are included when Venice publishes their model
+price. The estimate flags any pending images with unavailable pricing.
 Quotes are informational and the amount ultimately charged by Venice may differ.
-Change the model or scene plan and select **Estimate Cost** again to get an
-updated total. The estimate logged automatically when generation starts uses
-the same credit format.
+The scene quote logged when generation starts is also reported in USD.
 
 Before selecting **Start Generation**, confirm that:
 
@@ -383,8 +414,8 @@ The application then processes each scene in order:
 4. Queue the scene with Venice and poll until it completes.
 5. Download and validate the scene MP4 in `video/scenes`.
 6. Join all scene files with FFmpeg.
-7. Prepend the selected still title card and delay the original soundtrack by
-   the same 5–10 second duration.
+7. Prepend the selected still or generated title card and delay the original
+   soundtrack by the configured title duration.
 8. Replace, mix, retain, or remove audio according to the selected audio mode.
 9. Optionally burn the approved SRT with the selected font and size.
 10. Validate and save outputs in `video/output`.
@@ -428,8 +459,8 @@ resubmitted with the required consent record.
 ### No models appear
 
 Check the API key and network connection, then select **Tools → Refresh Models**. The
-tool accepts single-starting-frame Image-to-video models with advertised clip
-lengths and Text-to-video or Reference-to-video models that offer 30-second clips.
+tool accepts Text-to-video, Reference-to-video, and single-starting-frame
+Image-to-video models with advertised clip lengths.
 
 ### “Refresh and select a current video model”
 
@@ -456,14 +487,14 @@ files.
 
 ### The final video is shorter than the scene plan
 
-When an MP3 is present, the final file is intentionally limited to the MP3's
-duration. If the scene plan is shorter than the soundtrack because of manual
+With a soundtrack, the final file runs for the soundtrack duration plus any
+title card. If the scene plan is shorter than the soundtrack because of manual
 edits, FFmpeg's shortest-input behavior can instead end the result with the
 available video.
 
 ### The final video is silent
 
-If no MP3 was selected and the remove-audio checkbox was enabled, silence is
+If no soundtrack was selected and the remove-audio checkbox was enabled, silence is
 expected. If mixing was selected, the chosen model may simply have returned
 clips without audio.
 
@@ -485,7 +516,7 @@ remotely and the local project may be incomplete.
 ## 12. Files and privacy
 
 The application sends scene prompts and, for reference models, selected
-character images to Venice. The MP3 soundtrack is processed locally and is not
+character images to Venice. The soundtrack is processed locally and is not
 included in the video-generation request. The final stitching and audio work
 also happen locally through FFmpeg.
 

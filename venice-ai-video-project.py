@@ -7,17 +7,23 @@ import base64
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import shutil
+import subprocess
 import sys
 import threading
+from collections import Counter
+from copy import deepcopy
 from dataclasses import asdict
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import requests
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
-from PySide6.QtGui import QAction, QImageReader, QKeySequence
+from PySide6.QtCore import QObject, QProcess, QSettings, QSignalBlocker, Qt, QThread, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QAction, QDesktopServices, QImageReader, QKeySequence
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -51,6 +57,7 @@ from PySide6.QtWidgets import (
 from modules.music_video import (
     OperationCancelled,
     ProjectPaths,
+    SubtitleCue,
     align_lyrics_to_words,
     burn_subtitles,
     copy_project_asset,
@@ -66,6 +73,11 @@ from modules.music_video import (
     transcribe_words,
     validate_cues,
 )
+from modules.project_wizard import (
+    LYRICS_FILE_FILTER, MODEL_KIND_LABELS, NewProjectWizard, RendererOptions, TitleVideoOptions,
+    read_lyrics_file,
+)
+from modules.venice_pricing import image_unit_price, model_pricing, usd_amount
 
 from modules.video_project import (
     CHARACTERS_PATH,
@@ -73,15 +85,19 @@ from modules.video_project import (
     Character,
     Scene,
     build_scene_prompt,
+    create_project_document,
     load_characters,
     mux_project_audio,
     plan_scene_durations,
     probe_audio_duration,
+    probe_video_dimensions,
     probe_video_duration,
     project_slug,
     save_characters,
     save_project,
+    scene_clip_path,
     scene_duration_matches,
+    supported_scene_durations,
 )
 
 
@@ -95,15 +111,21 @@ def load_video_module():
     return module
 
 
+def project_document_root(project_file, data):
+    """Resolve the media root recorded in a saved project document."""
+    value = str(data.get("output_directory", "")).strip()
+    root = Path(value).expanduser() if value else project_file.parent
+    if not root.is_absolute():
+        root = project_file.parent / root
+    return root.resolve()
+
+
 video = load_video_module()
 DEFAULT_PROJECT_MODEL = "seedance-2-5-reference-to-video-basic"
-OPENING_IMAGE_MODEL = "venice-sd35"
+PROJECT_IMAGE_MODEL = "venice-sd35"
 IMAGE_GENERATE_URL = f"{video.API_BASE_URL}/image/generate"
-MODEL_KIND_LABELS = {
-    "reference": "Reference-to-video",
-    "text": "Text-to-video",
-    "image": "Image-to-video",
-}
+ACCOUNT_BALANCE_URL = f"{video.API_BASE_URL}/api_keys/rate_limits"
+STATUS_HTTP_TIMEOUT = (5, 12)
 
 
 def model_kind(model):
@@ -121,25 +143,6 @@ def model_kind(model):
     if video.is_image_to_video_model(model):
         return "image"
     return ""
-
-
-def supported_scene_durations(option, kind):
-    """Return selectable scene lengths for the current model kind."""
-    if kind != "image":
-        return TAIL_DURATIONS
-    return tuple(sorted({
-        int(duration[:-1])
-        for duration in option.durations
-        if duration.endswith("s") and duration[:-1].isascii()
-        and duration[:-1].isdecimal() and int(duration[:-1]) > 0
-    }))
-
-
-def project_model_framing(option):
-    """Choose the resolution and aspect ratio for both quotes and renders."""
-    resolution = "1080p" if "1080p" in option.resolutions else next(iter(option.resolutions), None)
-    aspect_ratio = "16:9" if "16:9" in option.aspect_ratios else next(iter(option.aspect_ratios), None)
-    return resolution, aspect_ratio
 
 
 def project_scene_prompt(overall_style, scene, characters, model_id, kind):
@@ -161,11 +164,6 @@ def starting_image_data_url(path):
 
 def opening_image_request(paths, slug, scene, characters, overall_style, aspect_ratio):
     """Build a first-scene still request and its project cache path."""
-    try:
-        ratio = Fraction((aspect_ratio or "16:9").replace(":", "/"))
-    except (ValueError, ZeroDivisionError):
-        ratio = Fraction(16, 9)
-    ratio = min(Fraction(4), max(Fraction(1, 4), ratio))
     character_details = "\n".join(
         f"{character.name}: {character.description}"
         for character in characters
@@ -178,8 +176,18 @@ def opening_image_request(paths, slug, scene, characters, overall_style, aspect_
         overall_style.strip(),
         character_details,
     ) if part)
+    return project_image_request(paths, f"{slug}-generated-starting-image", prompt, aspect_ratio)
+
+
+def project_image_request(paths, prefix, prompt, aspect_ratio):
+    """Build a text-to-image request and its cache path within the project."""
+    try:
+        ratio = Fraction((aspect_ratio or "16:9").replace(":", "/"))
+    except (ValueError, ZeroDivisionError):
+        ratio = Fraction(16, 9)
+    ratio = min(Fraction(4), max(Fraction(1, 4), ratio))
     payload = {
-        "model": OPENING_IMAGE_MODEL,
+        "model": PROJECT_IMAGE_MODEL,
         "prompt": prompt[:1500].rstrip(),
         "width": round(16 * min(1, ratio)) * 64,
         "height": round(16 / max(1, ratio)) * 64,
@@ -189,17 +197,83 @@ def opening_image_request(paths, slug, scene, characters, overall_style, aspect_
         "hide_watermark": True,
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:24]
-    return paths.images / f"{slug}-generated-starting-image-{digest}.png", payload
+    return paths.images / f"{prefix}-{digest}.png", payload
+
+
+def usable_project_image(path):
+    """Check that the generated PNG is readable and can be reused."""
+    return path.is_file() and not QImageReader(str(path), b"png").read().isNull()
 
 
 def cached_opening_image(path):
     """Read a generated opening image if it can still be reused."""
-    if path.is_file() and not QImageReader(str(path), b"png").read().isNull():
+    if usable_project_image(path):
         try:
             return starting_image_data_url(path)
         except (OSError, ValueError):
             pass
     return None
+
+
+def title_video_path(paths, slug, request):
+    """Locate a title clip by the exact model, framing, duration, and prompt."""
+    digest = hashlib.sha256(json.dumps(request, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    return paths.scenes / "titles" / f"{slug}-title-{digest}.mp4"
+
+
+def usable_title_video(path, duration):
+    """Check that a cached title clip is playable at the requested length."""
+    try:
+        return path.is_file() and scene_duration_matches(probe_video_duration(path), duration)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+class TitleAsset:
+    """A title file and, for generated titles, the request that produces it."""
+
+    def __init__(self, path, duration, request=None, *, video=False):
+        self.path = path
+        self.duration = duration
+        self.request = request
+        self.video = video
+
+    def is_ready(self):
+        """Check for a reusable title file."""
+        if self.video:
+            return usable_title_video(self.path, self.duration)
+        if self.request:
+            return usable_project_image(self.path)
+        return self.path.is_file()
+
+
+def project_title_asset(paths, slug, image, duration, still_request=None, video_request=None):
+    """Resolve a user image or generated title to its project file."""
+    if video_request:
+        return TitleAsset(title_video_path(paths, slug, video_request), duration, video_request, video=True)
+    if still_request:
+        path, request = still_request
+        return TitleAsset(path, duration, request)
+    return TitleAsset(Path(image), duration) if image else None
+
+
+def audacity_command():
+    """Find Audacity on PATH or in standard desktop installation directories."""
+    executable = shutil.which("audacity")
+    if executable:
+        return [executable]
+    if sys.platform == "darwin":
+        for applications in (Path("/Applications"), Path.home() / "Applications"):
+            bundle = applications / "Audacity.app"
+            if bundle.is_dir():
+                return ["/usr/bin/open", "-a", str(bundle)]
+    elif sys.platform == "win32":
+        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+            if directory := os.environ.get(variable):
+                executable = Path(directory) / "Audacity" / "Audacity.exe"
+                if executable.is_file():
+                    return [str(executable)]
+    return []
 
 
 class ImageSceneClips:
@@ -220,6 +294,89 @@ class ImageSceneClips:
         inputs = json.dumps((self.framing, scene.duration_seconds, prompt, source)).encode("utf-8")
         digest = hashlib.sha256(inputs).hexdigest()[:24]
         return self.directory / f"{self.slug}-scene-{scene.number}-{digest}.mp4"
+
+
+def inventory_scene_clips(paths, slug, scenes, framing, image_clips=None, prompts=None):
+    """Validate cached scene files, stopping at the first gap in a chained sequence."""
+    reusable, missing, invalid = {}, [], []
+    previous_clip = None
+    for scene in scenes:
+        if image_clips:
+            path = image_clips.path_for(scene, prompts[scene.number], previous_clip)
+        else:
+            path = scene_clip_path(paths, slug, scene.number, framing)
+        if not path.is_file():
+            missing.append(scene)
+            if image_clips:
+                break
+            continue
+        try:
+            duration = probe_video_duration(path)
+            if not scene_duration_matches(duration, scene.duration_seconds):
+                raise ValueError(f"duration is {duration:.2f}s; expected {scene.duration_seconds}s")
+        except Exception as exc:
+            invalid.append((scene, path, exc))
+            if image_clips:
+                break
+        else:
+            reusable[scene.number] = path
+            previous_clip = path
+    return reusable, missing, invalid
+
+
+def render_quote_requests(paths, slug, scenes, characters, style, model_data, framing,
+                          cache_framing, durations, starting_image, title):
+    """Find uncached media and prepare video quote and image pricing inputs."""
+    option, kind = model_data
+    resolution, aspect_ratio = framing
+    video_quotes, images = [], []
+    source = None
+    if kind == "image":
+        if starting_image:
+            source = starting_image_data_url(starting_image)
+        else:
+            path, payload = opening_image_request(paths, slug, scenes[0], characters, style, aspect_ratio)
+            source = cached_opening_image(path)
+            if not source:
+                images.append(("opening image", payload))
+        if source:
+            clips = ImageSceneClips(paths, slug, source, option.model_id, resolution, aspect_ratio)
+            prompts = {scene.number: project_scene_prompt(style, scene, characters, option.model_id, kind)
+                       for scene in scenes}
+            reusable, _, _ = inventory_scene_clips(paths, slug, scenes, cache_framing, clips, prompts)
+        else:
+            reusable = {}
+    else:
+        reusable, _, _ = inventory_scene_clips(paths, slug, scenes, cache_framing)
+
+    pending = [scene for scene in scenes if scene.number not in reusable]
+    if pending:
+        validate_video_framing(option, resolution, aspect_ratio)
+        template = {"model": option.model_id}
+        if resolution:
+            template["resolution"] = resolution
+        if aspect_ratio:
+            template["aspect_ratio"] = aspect_ratio
+        if aspect_ratio == "auto" and source:
+            template["image_url"] = source
+        for scene in pending:
+            if scene.duration_seconds not in durations:
+                raise ValueError(f"Adjust the model or segment limit for {scene.duration_seconds}-second scenes.")
+            video_quotes.append(dict(template, duration=f"{scene.duration_seconds}s"))
+    if title and title.request and not title.is_ready():
+        if title.video:
+            video_quotes.append({key: value for key, value in title.request.items() if key != "prompt"})
+        else:
+            images.append(("title image", title.request))
+    return video_quotes, images, reusable
+
+
+def validate_video_framing(option, resolution, aspect_ratio):
+    """Reject saved framing values outside the live video model's capabilities."""
+    if resolution is not None and resolution not in option.resolutions:
+        raise ValueError("Select a resolution supported by the current video model.")
+    if aspect_ratio is not None and aspect_ratio not in option.aspect_ratios:
+        raise ValueError("Select an aspect ratio supported by the current video model.")
 
 
 class ProjectModelsWorker(QObject):
@@ -251,9 +408,7 @@ class ProjectModelsWorker(QObject):
             for model in video.normalize_model_list(response.json()):
                 kind = model_kind(model)
                 option = video.model_option(model)
-                if kind == "image" and supported_scene_durations(option, kind):
-                    options.append((option, kind))
-                elif kind in ("text", "reference") and "30s" in option.durations:
+                if kind and supported_scene_durations(option):
                     options.append((option, kind))
             options.sort(
                 key=lambda item: (
@@ -269,27 +424,50 @@ class ProjectModelsWorker(QObject):
             self.failed.emit(f"{type(exc).__name__}: {exc}")
 
 
-class ProjectCostWorker(QObject):
-    """Request a quote for the current scene plan without queuing video."""
+class ProjectBalanceWorker(QObject):
+    """Fetch the balance buckets reported for the current Venice key."""
 
-    finished = Signal(float, bool)
+    finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(
-        self, api_key, model_id, durations, resolution, aspect_ratio,
-        source_data_url=None, opening_image_pending=False,
-    ):
+    def __init__(self, api_key):
         super().__init__()
         self.api_key = api_key
-        self.model_id = model_id
-        self.durations = list(durations)
-        self.resolution = resolution
-        self.aspect_ratio = aspect_ratio
-        self.source_data_url = source_data_url
-        self.opening_image_pending = opening_image_pending
 
     def run(self):
-        """Fetch and sum the per-scene quotes for the selected model."""
+        """Read and validate the account's reported USD, DIEM, and bundled credits."""
+        try:
+            response = requests.get(ACCOUNT_BALANCE_URL, headers={"Authorization": f"Bearer {self.api_key}"},
+                                    timeout=STATUS_HTTP_TIMEOUT)
+            response.raise_for_status()
+            reported = response.json()["data"]["balances"]
+            balances = {}
+            for name in ("USD", "DIEM", "BUNDLED_CREDITS"):
+                value = reported.get(name)
+                if value is not None and not isinstance(value, bool):
+                    amount = usd_amount(value)
+                    if amount is not None and math.isfinite(amount):
+                        balances[name] = amount
+            if not balances:
+                raise ValueError("Venice did not report an account balance.")
+            self.finished.emit(balances)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ProjectCostWorker(QObject):
+    """Inventory cached media and price the remaining render requests."""
+
+    finished = Signal(float, int, object, object)
+    failed = Signal(str)
+
+    def __init__(self, api_key, plan):
+        super().__init__()
+        self.api_key = api_key
+        self.plan = plan
+
+    def run(self):
+        """Fetch and sum prices for uncached scenes, titles, and opening images."""
         session = requests.Session()
         session.headers.update(
             {
@@ -299,28 +477,11 @@ class ProjectCostWorker(QObject):
             }
         )
         try:
+            quotes, images, reusable = self.plan()
             total = 0.0
-            for duration in self.durations:
-                payload = {
-                    "model": self.model_id,
-                    "duration": f"{duration}s",
-                }
-                if self.resolution:
-                    payload["resolution"] = self.resolution
-                if self.aspect_ratio:
-                    payload["aspect_ratio"] = self.aspect_ratio
-                if self.source_data_url:
-                    payload["image_url"] = self.source_data_url
-                try:
-                    response = session.post(
-                        video.VIDEO_QUOTE_URL,
-                        json=payload,
-                        timeout=video.HTTP_TIMEOUT,
-                    )
-                except requests.RequestException as exc:
-                    raise RuntimeError(
-                        f"Could not connect to Venice:\n{video.VIDEO_QUOTE_URL}\n\n{exc}"
-                    ) from exc
+            grouped = Counter(tuple(sorted(payload.items())) for payload in quotes)
+            for fields, count in grouped.items():
+                response = session.post(video.VIDEO_QUOTE_URL, json=dict(fields), timeout=STATUS_HTTP_TIMEOUT)
                 if not response.ok:
                     raise video.VeniceAPIError(
                         response.status_code,
@@ -335,28 +496,141 @@ class ProjectCostWorker(QObject):
                     data,
                     {"quote", "cost", "price", "amount"},
                 )
-                if quote is None:
-                    raise RuntimeError("The quote response did not include a quote.")
-                total += float(quote)
-            self.finished.emit(total, self.opening_image_pending)
+                amount = usd_amount(quote)
+                if amount is None or not math.isfinite(amount) or amount < 0:
+                    raise RuntimeError("The quote response did not include a valid price.")
+                total += amount * count
+            image_cost, unpriced = self.estimate_images(session, images)
+            self.finished.emit(total + image_cost, len(quotes) + len(images), unpriced, reusable)
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
         finally:
             session.close()
 
+    def estimate_images(self, session, images):
+        """Use live model pricing and report image requests without a known price."""
+        if not images:
+            return 0.0, []
+        try:
+            response = session.get(video.MODELS_URL, params={"type": "image"}, timeout=STATUS_HTTP_TIMEOUT)
+            response.raise_for_status()
+            prices = {video.model_identifier(model): model_pricing(model)
+                      for model in video.normalize_model_list(response.json())}
+        except (requests.RequestException, ValueError, TypeError):
+            return 0.0, [label for label, _ in images]
+        total, unpriced = 0.0, []
+        for label, payload in images:
+            amount, _ = image_unit_price(prices.get(payload["model"]), payload)
+            if amount is None or not math.isfinite(amount) or amount < 0:
+                unpriced.append(label)
+            else:
+                total += amount * payload.get("variants", 1)
+        return total, unpriced
 
-class ProjectGenerationWorker(video.VeniceVideoWorker):
+
+class ProjectMediaWorker(video.VeniceVideoWorker):
+    """Generate and cache standalone assets used by a video project."""
+
+    billing_state = Signal(bool)
+    cancelled = Signal(str)
+
+    def generate_project_image(self, path, payload, label, progress):
+        """Generate one PNG and publish it to the project image cache."""
+        self.check_cancelled()
+        self.progress.emit(progress, f"Generating {label} with {payload['model']}...")
+        self.billing_state.emit(True)
+        try:
+            response = self.post_json(IMAGE_GENERATE_URL, payload)
+        finally:
+            self.billing_state.emit(False)
+        self.check_cancelled()
+        images = response.get("images") if isinstance(response, dict) else None
+        if not isinstance(images, list) or not images or not isinstance(images[0], str):
+            raise RuntimeError(f"Venice did not return the {label}.")
+        try:
+            image = base64.b64decode(images[0].split(",", 1)[-1], validate=True)
+        except ValueError as exc:
+            raise RuntimeError(f"Venice returned invalid data for the {label}.") from exc
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=path.parent) as directory:
+            temporary_image = Path(directory) / path.name
+            temporary_image.write_bytes(image)
+            if not usable_project_image(temporary_image):
+                raise RuntimeError(f"Venice returned an unreadable {label}.")
+            temporary_image.replace(path)
+        self.progress.emit(progress, f"Saved {label}: {path}")
+
+    def render_title_asset(self, asset, progress=0):
+        """Use an existing title file or generate the corresponding cached asset."""
+        if asset.is_ready():
+            self.progress.emit(progress, f"Using title asset: {asset.path.name}")
+        elif asset.video:
+            self.generate_title_video(asset, progress)
+        elif asset.request:
+            self.generate_project_image(asset.path, asset.request, "title image", progress)
+        else:
+            raise FileNotFoundError(f"The title image does not exist:\n{asset.path}")
+        return asset.path
+
+    def generate_title_video(self, asset, progress):
+        """Generate a text-to-video title and install the validated clip."""
+        self.check_cancelled()
+        asset.path.parent.mkdir(parents=True, exist_ok=True)
+        request = asset.request
+        segment = video.Segment(0, int(asset.duration), request["prompt"])
+        self.progress.emit(progress, f"Generating the title video with {request['model']}...")
+        with TemporaryDirectory(dir=asset.path.parent) as directory:
+            temporary = Path(directory) / "title-video.mp4"
+            self.billing_state.emit(True)
+            try:
+                self.queue_video_segment(segment, temporary, request.copy())
+            finally:
+                self.billing_state.emit(False)
+            self.check_cancelled()
+            if not usable_title_video(temporary, asset.duration):
+                raise RuntimeError(f"The title renderer did not return a playable {asset.duration:g}-second clip.")
+            temporary.replace(asset.path)
+
+
+class ProjectTitleWorker(ProjectMediaWorker):
+    """Prepare a missing title without rendering the rest of the project."""
+
+    def __init__(self, api_key, asset):
+        request = asset.request
+        seconds = int(asset.duration)
+        super().__init__(
+            api_key=api_key, prompt=request["prompt"], source_file=None, output_file=str(asset.path),
+            video_model=request["model"], generation_mode=video.TEXT_TO_VIDEO_MODE,
+            total_seconds=seconds, segment_durations=[seconds], video_resolution=request.get("resolution"),
+            video_aspect_ratio=request.get("aspect_ratio"), reference_files=[], retain_intermediate_files=True,
+        )
+        self.asset = asset
+
+    @Slot()
+    def run(self):
+        """Prepare just the enabled title and deliver its filename to the editor."""
+        try:
+            self.finished.emit(str(self.render_title_asset(self.asset)))
+        except video.GenerationCancelled as exc:
+            self.cancelled.emit(str(exc))
+        except Exception as exc:
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+        finally:
+            self.session.close()
+
+
+class ProjectGenerationWorker(ProjectMediaWorker):
     """Generate user-authored scenes, stitch them, and install final audio."""
 
     scene_ready = Signal(int, str, bool, float)
     project_saved = Signal(str)
-    billing_state = Signal(bool)
-    cancelled = Signal(str)
+    title_ready = Signal(str)
 
     @staticmethod
     def format_generation_cost(total):
-        """Display the USD quote in equivalent Venice account credits."""
-        return f"Estimated video generation cost: {total:.4f} credits"
+        """Display the scene generation quote in USD."""
+        return f"Estimated scene generation cost: ${total:.4f} USD"
 
     def __init__(
         self,
@@ -381,6 +655,9 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
         starting_image="",
         project_file=None,
         project_data=None,
+        title_caption="",
+        title_video_request=None,
+        title_still_request=None,
     ):
         self.scenes = scenes
         self.characters = characters
@@ -393,8 +670,12 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
         self.model_kind_value = model_kind_value
         self.project_file = project_file
         self.project_data = project_data
-        self.title_image = title_image
+        self.framing = (video_option.model_id, resolution, aspect_ratio) if (project_data or {}).get("render_settings") else None
         self.title_duration = float(title_duration)
+        self.title_asset = project_title_asset(
+            project_paths, project_name, title_image, self.title_duration, title_still_request, title_video_request,
+        )
+        self.title_caption = title_caption.strip() if self.title_asset else ""
         self.srt_path = srt_path
         self.burn_srt = bool(burn_srt)
         self.subtitle_font = subtitle_font
@@ -417,30 +698,15 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
 
     def generate_starting_image(self, path, payload):
         """Generate and persist the opening image for a new Image-to-video chain."""
-        self.check_cancelled()
-        self.progress.emit(0, f"Generating a starting image from scene 1 with {OPENING_IMAGE_MODEL}...")
-        self.billing_state.emit(True)
-        try:
-            response = self.post_json(IMAGE_GENERATE_URL, payload)
-        finally:
-            self.billing_state.emit(False)
-        images = response.get("images") if isinstance(response, dict) else None
-        if not isinstance(images, list) or not images or not isinstance(images[0], str):
-            raise RuntimeError("Venice did not return a starting image.")
-        try:
-            image = base64.b64decode(images[0].split(",", 1)[-1], validate=True)
-        except ValueError as exc:
-            raise RuntimeError("Venice returned invalid starting image data.") from exc
-
-        temporary_image = self.project_paths.temporary / "generated-starting-image.png"
-        temporary_image.write_bytes(image)
-        if QImageReader(str(temporary_image), b"png").read().isNull():
-            raise RuntimeError("Venice returned an unreadable starting image.")
-        source_data_url = starting_image_data_url(temporary_image)
-        temporary_image.replace(path)
+        self.generate_project_image(path, payload, "starting image", 0)
         self.source_file = path
-        self.progress.emit(0, f"Saved starting image: {path}")
-        return source_data_url
+        return starting_image_data_url(path)
+
+    def title_card_media(self):
+        """Supply the selected title asset, generating it when necessary."""
+        if self.title_asset:
+            return self.render_title_asset(self.title_asset, len(self.scenes))
+        return ""
 
     def validate_pending_scenes(self, scenes):
         """Validate the scenes still needing generation before any billed request."""
@@ -477,11 +743,7 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
             if image_clips:
                 path = image_clips.path_for(scene, prompts[scene.number], previous_clip)
             else:
-                filename = f"{self.project_name}-scene-{scene.number}.mp4"
-                path = self.project_paths.scenes / filename
-                legacy = self.project_paths.root / filename
-                if not path.exists() and legacy.is_file():
-                    path = legacy
+                path = scene_clip_path(self.project_paths, self.project_name, scene.number, self.framing)
             if path.exists():
                 try:
                     duration = probe_video_duration(path)
@@ -563,7 +825,7 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
             if scenes_to_generate:
                 self.estimate_generation_cost()
             else:
-                self.progress.emit(0, "Estimated video generation cost: 0.0000 credits (all scene clips reused).")
+                self.progress.emit(0, "All scene clips are reusable.")
 
             for scene in scenes_to_generate:
                 self.check_cancelled()
@@ -578,8 +840,12 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
                         source_data_url = self.image_to_data_url(continuation_frame)
                     self.check_cancelled()
                 else:
-                    output_path = self.project_paths.scenes / f"{self.project_name}-scene-{scene.number}.mp4"
-                    download_path = output_path
+                    if self.framing:
+                        output_path = scene_clip_path(self.project_paths, self.project_name, scene.number, self.framing)
+                    else:
+                        output_path = self.project_paths.scenes / f"{self.project_name}-scene-{scene.number}.mp4"
+                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                    download_path = temp_dir / f"scene-{scene.number}.mp4"
                 selected = [
                     character_map[name]
                     for name in scene.character_names
@@ -616,8 +882,7 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
                         f"Generated scene {scene.number} is {duration:.2f}s; expected "
                         f"{scene.duration_seconds}s (±1.00s):\n{download_path}"
                     )
-                if image_clips:
-                    download_path.replace(output_path)
+                download_path.replace(output_path)
                 segment_files[scene.number] = output_path
                 previous_clip = output_path
                 self.scene_ready.emit(scene.number, str(output_path), False, duration)
@@ -630,19 +895,29 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
             self.check_cancelled()
             visual_input = stitched
             audio_delay = 0
-            if self.title_image:
+            title_media = self.title_card_media()
+            if title_media:
+                if self.title_asset.request:
+                    if self.project_file is not None:
+                        field = "title_video_path" if self.title_asset.video else "title_image_path"
+                        self.project_data["music_video"][field] = stored_project_path(title_media, self.project_paths.root)
+                        save_project(self.project_file, self.project_data)
+                        self.project_saved.emit(str(self.project_file))
+                    self.title_ready.emit(str(title_media))
                 self.progress.emit(len(self.scenes), "Prepending the title card...")
                 visual_input = temp_dir / "title-and-scenes.mp4"
                 prepend_title_card(
                     stitched,
-                    self.title_image,
+                    title_media,
                     visual_input,
                     self.title_duration,
                     self.cancel_event,
                     preserve_audio=not self.remove_generated_audio,
+                    frame_size=probe_video_dimensions(stitched) if self.framing else (1920, 1080),
+                    generated_video=self.title_asset.video,
                 )
                 audio_delay = self.title_duration
-            else:
+            elif not self.framing:
                 self.progress.emit(len(self.scenes), "Normalizing the final video to 1920x1080...")
                 visual_input = temp_dir / "normalized-scenes.mp4"
                 normalize_video_1080p(
@@ -650,15 +925,24 @@ class ProjectGenerationWorker(video.VeniceVideoWorker):
                     preserve_audio=not self.remove_generated_audio,
                 )
             self.progress.emit(len(self.scenes), "Installing the project audio track...")
+            mixed_output = temp_dir / "mixed.mp4" if self.title_caption else self.output_file
             mux_project_audio(
                 visual_input,
-                self.output_file,
+                mixed_output,
                 self.audio_path,
                 self.remove_generated_audio,
                 audio_delay_seconds=audio_delay,
                 cancel_event=self.cancel_event,
                 timeout=video.FFMPEG_STITCH_TIMEOUT_SECONDS,
             )
+            if self.title_caption:
+                with TemporaryDirectory(prefix="venice-title-") as directory:
+                    title_srt = Path(directory) / "title.srt"
+                    title_srt.write_text(
+                        format_srt([SubtitleCue(0, self.title_duration, self.title_caption)]), encoding="utf-8"
+                    )
+                    burn_subtitles(mixed_output, title_srt, self.output_file, self.subtitle_font,
+                                   self.subtitle_size, self.cancel_event)
             self.validate_media_file(self.output_file, "final video")
             final_output = self.output_file
             if self.burn_srt:
@@ -751,6 +1035,9 @@ class MusicPreparationWorker(QObject):
             words = transcribe_words(vocals, self.whisper_model, self.cancel_event)
             if self.lyrics.strip():
                 cues = align_lyrics_to_words(self.lyrics, words)
+                short_lines = sum(cue.end - cue.start < 1 and len(cue.text.split()) > 3 for cue in cues)
+                if short_lines:
+                    self.progress.emit(f"Review lyric timing: {short_lines} multiword cues are shorter than one second.")
                 transcript = self.lyrics.strip()
             else:
                 cues = cues_from_words(words)
@@ -759,7 +1046,12 @@ class MusicPreparationWorker(QObject):
                 cues = offset_cues(cues, self.subtitle_offset)
             text = format_srt(cues)
             self.srt_path.parent.mkdir(parents=True, exist_ok=True)
-            self.srt_path.write_text(text, encoding="utf-8")
+            with TemporaryDirectory(dir=self.srt_path.parent) as directory:
+                draft = Path(directory) / self.srt_path.name
+                draft.write_text(text, encoding="utf-8")
+                if self.cancel_event.is_set():
+                    raise OperationCancelled("Subtitle preparation cancelled.")
+                draft.replace(self.srt_path)
             self.finished.emit(str(vocals), str(self.srt_path), transcript)
         except OperationCancelled as exc:
             self.cancelled.emit(str(exc))
@@ -833,6 +1125,7 @@ class ProjectWindow(QMainWindow):
         self.api_key = os.environ.get("VENICE_API_KEY", "").strip()
         self.characters = []
         self.scenes = []
+        self.current_project_file = None
         self.ready_scene_paths = {}
         self.current_scene_index = -1
         self.thread = None
@@ -841,22 +1134,57 @@ class ProjectWindow(QMainWindow):
         self.model_worker = None
         self.cost_thread = None
         self.cost_worker = None
+        self.balance_thread = None
+        self.balance_worker = None
+        self.estimate_revision = 0
+        self.cost_revision = 0
+        self.cost_is_manual = False
+        self.status_closing = False
         self.music_thread = None
         self.music_worker = None
+        self.title_thread = None
+        self.title_worker = None
+        self.pending_title_document = None
         self.billed_generation_active = False
+        self.settings = QSettings("VeniceAITools", "VideoProjectBuilder")
+        self.live_models = []
+        self.setup_wizard = None
+        self.render_settings = None
+        self.saved_model_kind = ""
         self.build_controls()
         self.build_menu()
         self.build_layout()
+        self.build_status_bar()
         self.apply_style()
         self.reload_characters()
         self._reset_project()
-        if self.api_key:
-            self.load_models()
+
+    def startup_project(self):
+        """Keep the editor behind the startup choice until a project is ready."""
+        while self.current_project_file is None:
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Video Project Builder")
+            dialog.setText("Create a video project or open an existing one.")
+            create = dialog.addButton("New Project…", QMessageBox.AcceptRole)
+            open_project = dialog.addButton("Open Project…", QMessageBox.ActionRole)
+            dialog.addButton("Quit", QMessageBox.RejectRole)
+            dialog.setDefaultButton(create)
+            dialog.exec()
+            if dialog.clickedButton() is create:
+                self.new_project()
+            elif dialog.clickedButton() is open_project:
+                self.load_project_dialog()
+            else:
+                self.stop_status_refreshes()
+                self.hide()
+                self.finish_status_close()
+                return
+        self.refresh_balance()
 
     def build_menu(self):
         """Add project file commands and model refresh to the menu bar."""
         file_menu = self.menuBar().addMenu("&File")
-        self.new_action = QAction("&New Project", self)
+        self.new_action = QAction("&New Project…", self)
         self.open_action = QAction("&Open Project…", self)
         self.save_action = QAction("&Save Project", self)
         self.new_action.setShortcuts(QKeySequence.StandardKey.New)
@@ -868,8 +1196,11 @@ class ProjectWindow(QMainWindow):
         file_menu.addActions([self.new_action, self.open_action, self.save_action])
         tools_menu = self.menuBar().addMenu("&Tools")
         self.refresh_models_action = QAction("&Refresh Models", self)
-        self.refresh_models_action.triggered.connect(self.load_models)
+        self.refresh_models_action.triggered.connect(lambda: self.load_models())
         tools_menu.addAction(self.refresh_models_action)
+        refresh_balance = QAction("Refresh &Balance", self)
+        refresh_balance.triggered.connect(self.request_balance)
+        tools_menu.addAction(refresh_balance)
 
     def build_controls(self):
         """Create the project editor widgets and connect their controls."""
@@ -884,15 +1215,17 @@ class ProjectWindow(QMainWindow):
         self.output_row.addWidget(self.output_dir_edit, 1)
         self.output_row.addWidget(output_button)
         self.audio_edit = QLineEdit()
-        audio_button = QPushButton("Choose MP3...")
+        audio_button = QPushButton("Choose Soundtrack…")
         audio_button.clicked.connect(self.choose_audio)
         self.audio_row = QHBoxLayout()
         self.audio_row.addWidget(self.audio_edit, 1)
         self.audio_row.addWidget(audio_button)
         self.audio_info = QLabel()
-        self.remove_audio_checkbox = QCheckBox("Remove generated clip audio; use MP3 as the stereo soundtrack")
+        self.remove_audio_checkbox = QCheckBox("Remove audio from generated clips")
         self.model_combo = QComboBox()
         self.model_combo.addItem(DEFAULT_PROJECT_MODEL, None)
+        self.renderer_options = RendererOptions()
+        self.renderer_options.changed.connect(self.renderer_options_changed)
         self.style_edit = QTextEdit()
         self.style_edit.setPlaceholderText("Cinematography, visual language, palette, period, lens, lighting, pacing...")
         self.style_edit.setMaximumHeight(130)
@@ -900,7 +1233,7 @@ class ProjectWindow(QMainWindow):
         self.scene_list = QListWidget()
         self.scene_list.currentRowChanged.connect(self.scene_changed)
         add_scene_button = QPushButton("Add Scene")
-        add_scene_button.clicked.connect(lambda: self.add_scene(self.scene_duration_choices()[-1]))
+        add_scene_button.clicked.connect(self.add_default_scene)
         remove_scene_button = QPushButton("Remove Scene")
         remove_scene_button.clicked.connect(self.remove_scene)
         rebuild_button = QPushButton("Rebuild from Audio")
@@ -913,6 +1246,8 @@ class ProjectWindow(QMainWindow):
         self.duration_combo = QComboBox()
         self.duration_combo.currentIndexChanged.connect(self.scene_editor_changed)
         self.scene_prompt_edit = QTextEdit()
+        self.scene_prompt_edit.setAcceptRichText(False)
+        self.scene_prompt_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.scene_prompt_edit.setPlaceholderText("Describe this cut-scene's action, camera movement, composition, and end state...")
         self.scene_prompt_edit.textChanged.connect(self.scene_editor_changed)
         self.scene_characters = QListWidget()
@@ -953,6 +1288,19 @@ class ProjectWindow(QMainWindow):
         self.starting_image_row.addWidget(starting_image_button)
 
         self.title_image_edit = QLineEdit()
+        self.title_image_edit.setPlaceholderText("Leave blank to generate from the overall video style")
+        self.title_source_combo = QComboBox()
+        self.title_source_combo.addItem("No title card", "none")
+        self.title_source_combo.addItem("Still image", "image")
+        self.title_source_combo.addItem("Generated video", "generate")
+        self.title_source_combo.addItem("Generated still image", "generate_image")
+        self.title_video = TitleVideoOptions()
+        self.rendered_title_edit = QLineEdit()
+        self.rendered_title_edit.setReadOnly(True)
+        self.generate_title_image_button = QPushButton("Generate Title Image")
+        self.generate_title_image_button.clicked.connect(self.generate_title_image)
+        self.preview_title_button = QPushButton("Preview Title Card")
+        self.preview_title_button.clicked.connect(self.preview_title_card)
         title_button = QPushButton("Browse...")
         title_button.clicked.connect(self.choose_title_image)
         self.title_image_row = QHBoxLayout()
@@ -961,6 +1309,7 @@ class ProjectWindow(QMainWindow):
         self.title_duration_spin = QSpinBox()
         self.title_duration_spin.setRange(5, 10)
         self.title_duration_spin.setSuffix(" seconds")
+        self.title_caption_edit = QLineEdit()
 
         self.lyrics_edit = QTextEdit()
         self.lyrics_edit.setPlaceholderText(
@@ -970,6 +1319,10 @@ class ProjectWindow(QMainWindow):
         self.srt_edit.setPlaceholderText("Generated or imported SRT can be reviewed and edited here.")
         self.vocal_edit = QLineEdit()
         self.vocal_edit.setReadOnly(True)
+        self.open_vocal_button = QPushButton("Open in Audacity")
+        self.open_vocal_button.setEnabled(False)
+        self.open_vocal_button.clicked.connect(self.open_vocals_in_audacity)
+        self.vocal_edit.textChanged.connect(lambda value: self.open_vocal_button.setEnabled(bool(value.strip())))
         self.srt_path_edit = QLineEdit()
         self.srt_path_edit.setReadOnly(True)
         self.whisper_model_combo = QComboBox()
@@ -1011,9 +1364,10 @@ class ProjectWindow(QMainWindow):
         project_form.addRow("Audio duration", self.audio_info)
         project_form.addRow("", self.remove_audio_checkbox)
         project_form.addRow("Video model", self.model_combo)
+        project_form.addRow(self.renderer_options)
         project_form.addRow("Starting image (optional)", self.starting_image_row)
         project_form.setRowVisible(self.starting_image_row, False)
-        self.model_combo.currentIndexChanged.connect(self.model_changed)
+        self.model_combo.currentIndexChanged.connect(self.model_selected)
         self.starting_image_edit.textChanged.connect(self.clear_image_scene_status)
         self.style_edit.textChanged.connect(self.clear_image_scene_status)
         project_layout = QVBoxLayout(self.project_tab)
@@ -1071,7 +1425,10 @@ class ProjectWindow(QMainWindow):
         music_layout.addLayout(music_actions)
         music_form = QFormLayout()
         music_form.addRow("Whisper model", self.whisper_model_combo)
-        music_form.addRow("Vocal stem", self.vocal_edit)
+        vocal_row = QHBoxLayout()
+        vocal_row.addWidget(self.vocal_edit, 1)
+        vocal_row.addWidget(self.open_vocal_button)
+        music_form.addRow("Vocal stem", vocal_row)
         music_form.addRow("SRT file", self.srt_path_edit)
         music_layout.addLayout(music_form)
         lyric_splitter = QSplitter(Qt.Horizontal)
@@ -1088,14 +1445,29 @@ class ProjectWindow(QMainWindow):
         music_layout.addWidget(lyric_splitter, 1)
         self.tabs.addTab(music_tab, "Music & Subtitles")
 
-        render_tab = QWidget()
-        render_layout = QVBoxLayout(render_tab)
-        render_form = QFormLayout()
+        self.render_tab = QWidget()
+        render_layout = QVBoxLayout(self.render_tab)
+        render_form = self.render_form = QFormLayout()
+        render_form.addRow("Title card source", self.title_source_combo)
         render_form.addRow("Still title image (optional)", self.title_image_row)
         render_form.addRow("Title duration", self.title_duration_spin)
+        render_form.addRow(self.title_video)
+        render_form.addRow("Rendered title file", self.rendered_title_edit)
+        render_form.addRow(self.generate_title_image_button)
+        render_form.addRow(self.preview_title_button)
+        render_form.addRow("Title caption (optional)", self.title_caption_edit)
         render_form.addRow("Subtitle font", self.subtitle_font_combo)
         render_form.addRow("Subtitle size", self.subtitle_size_spin)
         render_form.addRow("", self.burn_subtitles_checkbox)
+        self.title_source_combo.currentIndexChanged.connect(self.update_title_controls)
+        self.title_image_edit.textChanged.connect(self.update_title_controls)
+        self.rendered_title_edit.textChanged.connect(self.update_title_controls)
+        for changed in (self.project_name_edit.textChanged, self.output_dir_edit.textChanged,
+                        self.style_edit.textChanged, self.title_source_combo.currentIndexChanged,
+                        self.title_image_edit.textEdited, self.renderer_options.changed, self.model_combo.activated,
+                        self.title_video.model.activated, self.title_video.duration.activated):
+            changed.connect(self.invalidate_title_preview)
+        self.update_title_controls()
         render_layout.addLayout(render_form)
         render_layout.addWidget(
             QLabel(
@@ -1104,7 +1476,7 @@ class ProjectWindow(QMainWindow):
             )
         )
         render_layout.addStretch(1)
-        self.tabs.addTab(render_tab, "Render")
+        self.tabs.addTab(self.render_tab, "Render")
 
         self.status_tab = QWidget()
         status_layout = QVBoxLayout(self.status_tab)
@@ -1126,6 +1498,84 @@ class ProjectWindow(QMainWindow):
         central.setLayout(layout)
         self.setCentralWidget(central)
 
+    def build_status_bar(self):
+        """Display the account balance and keep the current render quote visible."""
+        self.balance_label = QLabel("Venice balance: —")
+        self.estimate_label = QLabel("Render estimate: —")
+        for label in (self.estimate_label, self.balance_label):
+            label.setTextFormat(Qt.PlainText)
+            label.setMargin(5)
+        status = self.statusBar()
+        status.addWidget(self.estimate_label, 1)
+        status.addPermanentWidget(self.balance_label)
+
+        self.balance_timer = QTimer(self)
+        self.balance_timer.setInterval(60_000)
+        self.balance_timer.timeout.connect(self.refresh_balance)
+        self.balance_timer.start()
+        self.estimate_timer = QTimer(self)
+        self.estimate_timer.setSingleShot(True)
+        self.estimate_timer.setInterval(700)
+        self.estimate_timer.timeout.connect(self.refresh_estimate)
+        for changed in (
+            self.project_name_edit.textChanged, self.output_dir_edit.textChanged, self.style_edit.textChanged,
+            self.starting_image_edit.textChanged, self.title_source_combo.currentIndexChanged,
+            self.title_image_edit.textChanged, self.title_video.model.currentIndexChanged,
+            self.title_video.duration.currentIndexChanged, self.title_duration_spin.valueChanged,
+        ):
+            changed.connect(self.schedule_estimate_refresh)
+
+    def request_balance(self):
+        """Refresh the Venice balance, requesting credentials only when asked."""
+        if self.ensure_api_key():
+            self.refresh_balance()
+
+    def refresh_balance(self):
+        """Fetch the account balance without blocking the editor."""
+        if self.status_closing or self.balance_thread is not None:
+            return
+        if not self.api_key:
+            self.balance_label.setText("Venice balance: API key required")
+            return
+        self.balance_label.setToolTip("Refreshing Venice balance…")
+        self.balance_thread = QThread(self)
+        self.balance_worker = ProjectBalanceWorker(self.api_key)
+        self.balance_worker.moveToThread(self.balance_thread)
+        self.balance_thread.started.connect(self.balance_worker.run)
+        self.balance_worker.finished.connect(self.show_balance)
+        self.balance_worker.failed.connect(self.balance_unavailable)
+        self.balance_worker.finished.connect(self.balance_thread.quit)
+        self.balance_worker.failed.connect(self.balance_thread.quit)
+        self.balance_thread.finished.connect(self.clear_balance_worker)
+        self.balance_thread.start()
+
+    @Slot(object)
+    def show_balance(self, balances):
+        """Show each reported balance separately in its original currency."""
+        amounts = []
+        if "USD" in balances:
+            amounts.append(f"${balances['USD']:,.2f} USD")
+        if "DIEM" in balances:
+            amounts.append(f"{balances['DIEM']:,.4f} DIEM")
+        if "BUNDLED_CREDITS" in balances:
+            amounts.append(f"{balances['BUNDLED_CREDITS']:,.4f} bundled credits")
+        self.balance_label.setText("Venice balance: " + " · ".join(amounts))
+        self.balance_label.setToolTip("Account balances reported by Venice")
+
+    @Slot(str)
+    def balance_unavailable(self, message):
+        """Display a balance lookup failure unobtrusively."""
+        self.balance_label.setText("Venice balance: unavailable")
+        self.balance_label.setToolTip(message)
+
+    def clear_balance_worker(self):
+        """Release the balance request after it finishes."""
+        self.balance_worker.deleteLater()
+        self.balance_thread.deleteLater()
+        self.balance_worker = None
+        self.balance_thread = None
+        self.finish_status_close()
+
     def apply_style(self):
         """Apply the editor's dark palette to its controls and menus."""
         self.setStyleSheet(
@@ -1134,7 +1584,7 @@ class ProjectWindow(QMainWindow):
             QMenu { border: 1px solid #4b4f58; }
             QMenuBar::item:selected, QMenu::item:selected { background: #4b4f58; }
             QMenu::item:disabled { color: #8b9098; }
-            QLineEdit, QComboBox, QTextEdit, QTextBrowser, QListWidget {
+            QLineEdit, QComboBox, QPlainTextEdit, QTextEdit, QTextBrowser, QListWidget {
                 background: #2f3136; border: 1px solid #4b4f58; border-radius: 4px;
                 color: #f1f3f4; padding: 6px; selection-background-color: #2f80ed;
             }
@@ -1146,12 +1596,15 @@ class ProjectWindow(QMainWindow):
             """
         )
 
-    def ensure_api_key(self):
+    def ensure_api_key(self, parent=None):
+        """Get the Venice API key, prompting in the active editor or wizard."""
         if self.api_key:
             return True
-        value, accepted = QInputDialog.getText(self, "Venice API Key", "Enter VENICE_API_KEY:", QLineEdit.Password)
+        value, accepted = QInputDialog.getText(parent or self, "Venice API Key", "Enter VENICE_API_KEY:", QLineEdit.Password)
         if accepted and value.strip():
             self.api_key = value.strip()
+            self.refresh_balance()
+            self.schedule_estimate_refresh()
             return True
         return False
 
@@ -1192,15 +1645,17 @@ class ProjectWindow(QMainWindow):
         if audio_text:
             audio = copy_project_asset(audio_text, paths.audio)
             self.audio_edit.setText(str(audio))
-        title_text = self.title_image_edit.text().strip()
+        title_text = self.title_image_path()
         if title_text:
-            title = copy_project_asset(title_text, paths.images, "title" + Path(title_text).suffix.lower())
+            title_path = Path(title_text).expanduser().resolve()
+            name = title_path.name if title_path.parent == paths.images else "title" + title_path.suffix.lower()
+            title = copy_project_asset(title_path, paths.images, name)
             self.title_image_edit.setText(str(title))
         source_text = self.starting_image_edit.text().strip()
         if self.uses_image_model() and source_text:
-            source = copy_project_asset(
-                source_text, paths.images, "starting-image" + Path(source_text).suffix.lower()
-            )
+            source_path = Path(source_text).expanduser().resolve()
+            name = source_path.name if source_path.parent == paths.images else "starting-image" + source_path.suffix.lower()
+            source = copy_project_asset(source_path, paths.images, name)
             self.starting_image_edit.setText(str(source))
         lyrics = self.lyrics_edit.toPlainText().strip()
         if lyrics:
@@ -1226,16 +1681,121 @@ class ProjectWindow(QMainWindow):
             "Images (*.png *.jpg *.jpeg *.webp)",
         )
         if path:
+            self.invalidate_title_preview()
             self.title_image_edit.setText(path)
 
+    def invalidate_title_preview(self):
+        """Clear a generated preview when the editor's title inputs change."""
+        self.pending_title_document = None
+        self.rendered_title_edit.clear()
+
+    def update_title_controls(self):
+        """Show the settings for the selected title card source."""
+        source = self.title_source_combo.currentData()
+        self.render_form.setRowVisible(self.title_image_row, source == "image")
+        self.render_form.setRowVisible(self.title_duration_spin, source in ("image", "generate_image"))
+        self.render_form.setRowVisible(self.title_video, source == "generate")
+        self.render_form.setRowVisible(self.rendered_title_edit, source in ("generate", "generate_image"))
+        self.render_form.setRowVisible(self.generate_title_image_button, self.title_source() == "generate_image")
+        self.render_form.setRowVisible(self.preview_title_button, source != "none")
+        self.render_form.setRowVisible(self.title_caption_edit, source != "none")
+        path = self.title_preview_path()
+        self.preview_title_button.setEnabled(bool(path and path.is_file()))
+
+    def title_preview_path(self):
+        """Return the currently selected title file for preview."""
+        source = self.title_source_combo.currentData()
+        if source == "image":
+            path = self.title_image_path()
+        elif source in ("generate", "generate_image"):
+            path = self.rendered_title_edit.text().strip()
+        else:
+            return None
+        return Path(path).expanduser() if path else None
+
+    def preview_title_card(self):
+        """Open the still or video in the desktop's default media viewer."""
+        path = self.title_preview_path()
+        if not path or not path.is_file():
+            self.update_title_controls()
+            QMessageBox.warning(self, "Title file unavailable", "The title card file is missing.")
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve()))):
+            QMessageBox.warning(self, "Could not preview title", f"Could not open:\n{path}")
+
+    def generate_title_image(self):
+        """Prepare the selected generated still from the Render tab."""
+        if self.title_source() != "generate_image" or any(
+            thread is not None for thread in (self.thread, self.title_thread, self.music_thread, self.cost_thread)
+        ):
+            return
+        self.pending_title_document = None
+        try:
+            slug = project_slug(self.project_name_edit.text())
+            path, request = self.title_still_request(self.project_paths(), slug)
+            asset = TitleAsset(path, self.title_card_seconds(), request)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.title_preparation_failed(str(exc))
+            return
+        self.prepare_title_asset(asset)
+
+    def title_image_path(self):
+        """Return the title image only when the still-image source is selected."""
+        return self.title_image_edit.text().strip() if self.title_source_combo.currentData() == "image" else ""
+
+    def title_source(self):
+        """Resolve a still title with no selected file to image generation."""
+        source = self.title_source_combo.currentData()
+        return "generate_image" if source == "image" and not self.title_image_path() else source
+
+    def title_card_seconds(self):
+        """Return the title duration to use as the soundtrack and subtitle offset."""
+        source = self.title_source_combo.currentData()
+        if source == "generate":
+            return self.title_video.selection()[2] or 0
+        return self.title_duration_spin.value() if source in ("image", "generate_image") else 0
+
+    def title_still_request(self, paths, slug):
+        """Build the title image request when the enabled still has no input file."""
+        if self.title_source() != "generate_image":
+            return None
+        return self._generated_title_still_request(paths, slug)
+
+    def _generated_title_still_request(self, paths, slug):
+        prompt = self.style_edit.toPlainText().strip()
+        if not prompt:
+            raise ValueError("Enter an overall video style to use as the title image prompt.")
+        _, aspect_ratio = self.renderer_framing()
+        return project_image_request(paths, f"{slug}-generated-title-image", prompt, aspect_ratio)
+
+    def title_video_request(self):
+        """Build a text-to-video title request that uses the project's overall video style."""
+        if self.title_source_combo.currentData() != "generate":
+            return None
+        model_id, option, duration = self.title_video.selection()
+        if not option or duration not in supported_scene_durations(option):
+            raise ValueError("Choose a current text-to-video title model and duration on the Render tab.")
+        prompt = self.style_edit.toPlainText().strip()
+        if not prompt:
+            raise ValueError("Enter an overall video style to use as the title video prompt.")
+        resolution, aspect_ratio = self.renderer_framing()
+        request = {"model": model_id, "duration": f"{duration}s", "prompt": prompt}
+        for key, preferred, supported in (
+            ("resolution", resolution, option.resolutions),
+            ("aspect_ratio", aspect_ratio, option.aspect_ratios),
+        ):
+            if supported:
+                request[key] = preferred if preferred in supported else supported[0]
+        return request
+
     def import_lyrics(self):
+        """Load plain text or Markdown lyrics into the lyrics editor."""
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import Lyrics", self.output_dir_edit.text(), "Text files (*.txt);;All files (*)"
+            self, "Import Lyrics", self.output_dir_edit.text(), f"{LYRICS_FILE_FILTER};;All files (*)"
         )
         if not path:
             return
         try:
-            self.lyrics_edit.setPlainText(Path(path).read_text(encoding="utf-8"))
+            self.lyrics_edit.setPlainText(read_lyrics_file(path))
         except Exception as exc:
             QMessageBox.critical(self, "Could not import lyrics", str(exc))
 
@@ -1263,9 +1823,7 @@ class ProjectWindow(QMainWindow):
             cues = parse_srt(self.srt_edit.toPlainText())
             if not cues:
                 raise ValueError("There are no subtitle cues to export.")
-            maximum = self.audio_seconds + (
-                self.title_duration_spin.value() if self.title_image_edit.text().strip() else 0
-            )
+            maximum = (self.audio_seconds or sum(scene.duration_seconds for scene in self.scenes)) + self.title_card_seconds()
             validate_cues(cues, maximum or None)
             paths = self.prepare_project_assets()
             default = paths.output / f"{project_slug(self.project_name_edit.text())}.srt"
@@ -1295,19 +1853,15 @@ class ProjectWindow(QMainWindow):
             self.scan_existing_scene_clips(log_results=False)
             clip = self.ready_scene_paths.get(scene_number)
         else:
-            candidates = [
-                paths.scenes / f"{slug}-scene-{scene_number}.mp4",
-                paths.root / f"{slug}-scene-{scene_number}.mp4",
-            ]
-            clip = next((path for path in candidates if path.is_file()), None)
-        if clip is None:
+            clip = scene_clip_path(paths, slug, scene_number, self.independent_scene_framing())
+        if clip is None or not clip.is_file():
             QMessageBox.information(self, "No clip", "This scene does not have an existing video clip.")
             return
         self.preview_player.setSource(QUrl.fromLocalFile(str(clip)))
         self.preview_player.play()
 
     def start_music_preparation(self, mode):
-        if self.music_thread is not None or self.thread is not None:
+        if any(thread is not None for thread in (self.music_thread, self.thread, self.title_thread)):
             return
         try:
             paths = self.prepare_project_assets()
@@ -1330,7 +1884,7 @@ class ProjectWindow(QMainWindow):
             srt_path,
             self.lyrics_edit.toPlainText(),
             self.whisper_model_combo.currentText(),
-            self.title_duration_spin.value() if self.title_image_edit.text().strip() else 0,
+            self.title_card_seconds(),
         )
         self.music_worker.moveToThread(self.music_thread)
         self.music_thread.started.connect(self.music_worker.run)
@@ -1346,7 +1900,9 @@ class ProjectWindow(QMainWindow):
         self.append_log("Starting vocal preparation..." if mode == "vocals" else "Starting subtitle preparation...")
         self.music_thread.start()
 
+    @Slot(str, str, str)
     def music_preparation_finished(self, vocal_path, srt_path, transcript):
+        """Load a prepared stem or subtitle file and record a generated SRT immediately."""
         self.vocal_edit.setText(vocal_path)
         if transcript and not self.lyrics_edit.toPlainText().strip():
             self.lyrics_edit.setPlainText(transcript)
@@ -1354,8 +1910,44 @@ class ProjectWindow(QMainWindow):
             self.srt_path_edit.setText(srt_path)
             self.srt_edit.setPlainText(Path(srt_path).read_text(encoding="utf-8"))
             self.append_log(f"Created subtitles: {srt_path}")
+            self.record_generated_srt(srt_path)
         else:
             self.append_log(f"Created vocal stem: {vocal_path}")
+
+    def record_generated_srt(self, srt_path):
+        """Update just the SRT reference in the saved project after generation."""
+        project_file = self.current_project_file
+        if project_file is None:
+            return
+        try:
+            data = json.loads(project_file.read_text(encoding="utf-8"))
+            root = project_document_root(project_file, data)
+            relative_to = root if int(data.get("version", 1)) >= 2 else project_file.parent
+            stored = stored_project_path(srt_path, relative_to)
+            music = data.get("music_video")
+            if not isinstance(music, dict):
+                music = data["music_video"] = {}
+            if music.get("srt_path") != stored:
+                music["srt_path"] = stored
+                save_project(project_file, data)
+            self.saved_project_data["music_video"]["srt_path"] = stored_project_path(srt_path, root)
+        except (OSError, ValueError, TypeError) as exc:
+            self.append_log(f"Subtitles were saved, but the project could not record their path: {exc}")
+
+    def open_vocals_in_audacity(self):
+        """Open the current vocal stem in an independent Audacity process."""
+        path = Path(self.vocal_edit.text()).expanduser()
+        if path.suffix.lower() != ".wav" or not path.is_file():
+            QMessageBox.warning(self, "Vocal stem unavailable", "Extract a vocal stem or restore its WAV file first.")
+            return
+        command = audacity_command()
+        if not command:
+            QMessageBox.information(self, "Audacity unavailable", "Install Audacity to open the vocal stem from here.")
+            return
+        program, *arguments = command
+        started, _ = QProcess.startDetached(program, [*arguments, str(path.absolute())])
+        if not started:
+            QMessageBox.warning(self, "Could not open Audacity", "Audacity could not be started.")
 
     def music_preparation_failed(self, message):
         self.append_log("FAILED: " + message)
@@ -1378,6 +1970,15 @@ class ProjectWindow(QMainWindow):
         self.scenes.append(Scene(len(self.scenes) + 1, duration, prompt, list(character_names or [])))
         self.refresh_scene_list()
         self.scene_list.setCurrentRow(len(self.scenes) - 1)
+        self.schedule_estimate_refresh()
+
+    def add_default_scene(self):
+        """Add a scene at the current maximum supported length."""
+        durations = self.scene_duration_choices()
+        if not durations:
+            QMessageBox.warning(self, "Cannot add scene", "Choose a supported maximum segment length.")
+            return
+        self.add_scene(durations[-1])
 
     def remove_scene(self):
         row = self.scene_list.currentRow()
@@ -1390,12 +1991,13 @@ class ProjectWindow(QMainWindow):
         self.current_scene_index = -1
         self.refresh_scene_list()
         self.scene_list.setCurrentRow(min(row, len(self.scenes) - 1))
+        self.schedule_estimate_refresh()
 
     def rebuild_from_audio(self):
         """Rebuild the scene queue using the soundtrack and current model lengths."""
         path = self.audio_edit.text().strip()
         if not path:
-            QMessageBox.information(self, "No audio", "Choose an MP3 soundtrack first.")
+            QMessageBox.information(self, "No audio", "Choose a soundtrack first.")
             return
         try:
             self.audio_seconds = probe_audio_duration(path)
@@ -1418,6 +2020,7 @@ class ProjectWindow(QMainWindow):
         self.current_scene_index = -1
         self.refresh_scene_list()
         self.scene_list.setCurrentRow(0)
+        self.schedule_estimate_refresh()
 
     def refresh_scene_list(self):
         self.scene_list.blockSignals(True)
@@ -1460,9 +2063,6 @@ class ProjectWindow(QMainWindow):
     def scan_existing_scene_clips(self, log_results=True):
         """Inventory reusable scene files for the current project."""
         self.commit_scene_editor()
-        reusable = {}
-        missing = []
-        invalid = []
         try:
             slug = project_slug(self.project_name_edit.text())
         except ValueError:
@@ -1474,13 +2074,13 @@ class ProjectWindow(QMainWindow):
             return list(self.scenes)
         paths = self.project_paths()
         image_clips = None
-        previous_clip = None
-        if self.model_combo.currentData() is None and self.starting_image_edit.text().strip():
+        prompts = None
+        if self.model_combo.currentData() is None and self.uses_image_model():
             self.clear_scene_file_status()
             return list(self.scenes)
         if self.uses_image_model():
             option, _kind = self.model_combo.currentData()
-            resolution, aspect_ratio = project_model_framing(option)
+            resolution, aspect_ratio = self.renderer_framing()
             starting_image = self.starting_image_edit.text().strip()
             try:
                 if starting_image:
@@ -1496,34 +2096,11 @@ class ProjectWindow(QMainWindow):
                 paths, slug, source_data_url, option.model_id, resolution, aspect_ratio
             )
             overall_style = self.style_edit.toPlainText().strip()
-        for scene in self.scenes:
-            if image_clips:
-                prompt = project_scene_prompt(overall_style, scene, self.characters, option.model_id, "image")
-                path = image_clips.path_for(scene, prompt, previous_clip)
-            else:
-                candidates = [
-                    paths.scenes / f"{slug}-scene-{scene.number}.mp4",
-                    paths.root / f"{slug}-scene-{scene.number}.mp4",
-                ]
-                path = next((item for item in candidates if item.is_file()), candidates[0])
-            if not path.is_file():
-                missing.append(scene)
-                if image_clips:
-                    break
-                continue
-            try:
-                duration = probe_video_duration(path)
-                if not scene_duration_matches(duration, scene.duration_seconds):
-                    raise ValueError(
-                        f"duration is {duration:.2f}s; expected {scene.duration_seconds}s"
-                    )
-            except Exception as exc:
-                invalid.append((scene, path, exc))
-                if image_clips:
-                    break
-            else:
-                reusable[scene.number] = path
-                previous_clip = path
+            prompts = {scene.number: project_scene_prompt(overall_style, scene, self.characters, option.model_id, "image")
+                       for scene in self.scenes}
+        reusable, missing, invalid = inventory_scene_clips(
+            paths, slug, self.scenes, self.independent_scene_framing(), image_clips, prompts,
+        )
         self.ready_scene_paths = reusable
         self.refresh_scene_list_preserving_row()
         pending = [scene for scene in self.scenes if scene.number not in reusable]
@@ -1556,6 +2133,7 @@ class ProjectWindow(QMainWindow):
     def scene_editor_changed(self, *_args):
         self.commit_scene_editor()
         self.refresh_scene_list_preserving_row()
+        self.schedule_estimate_refresh()
 
     def commit_scene_editor(self):
         """Save scene controls and invalidate affected clip checkmarks."""
@@ -1613,6 +2191,7 @@ class ProjectWindow(QMainWindow):
         selected = self.scenes[self.current_scene_index].character_names if 0 <= self.current_scene_index < len(self.scenes) else []
         self.populate_scene_characters(selected)
         self.clear_image_scene_status()
+        self.schedule_estimate_refresh()
 
     def new_character(self):
         dialog = CharacterDialog(self)
@@ -1657,9 +2236,9 @@ class ProjectWindow(QMainWindow):
         save_characters(self.characters)
         self.reload_characters()
 
-    def load_models(self):
+    def load_models(self, parent=None):
         """Start a background refresh of the available Venice models."""
-        if self.model_thread is not None or not self.ensure_api_key():
+        if self.model_thread is not None or not self.ensure_api_key(parent):
             return
         self.model_thread = QThread(self)
         self.model_worker = ProjectModelsWorker(self.api_key)
@@ -1671,17 +2250,24 @@ class ProjectWindow(QMainWindow):
         self.model_worker.failed.connect(self.model_thread.quit)
         self.model_thread.finished.connect(self.clear_model_worker)
         self._update_project_actions()
+        if self.setup_wizard is not None:
+            self.setup_wizard.set_loading(True)
         self.model_thread.start()
 
     def uses_image_model(self):
         """Return whether the selected live model takes a starting frame."""
         model_data = self.model_combo.currentData()
-        return bool(model_data and model_data[1] == "image")
+        return (model_data[1] if model_data else self.saved_model_kind) == "image"
 
     def scene_duration_choices(self):
         """Return supported lengths for new scenes and soundtrack planning."""
         model_data = self.model_combo.currentData()
-        return supported_scene_durations(*model_data) if model_data else TAIL_DURATIONS
+        maximum = self.renderer_options.settings()["max_scene_seconds"]
+        if model_data:
+            durations = supported_scene_durations(model_data[0])
+        else:
+            durations = (maximum,) if maximum else TAIL_DURATIONS
+        return tuple(value for value in durations if maximum is None or value <= maximum)
 
     def set_scene_duration_choices(self, selected_duration):
         """Refresh the duration menu while retaining the scene's saved duration."""
@@ -1697,11 +2283,39 @@ class ProjectWindow(QMainWindow):
 
     def model_changed(self, *_args):
         """Show the starting-image picker and update duration choices."""
+        model_data = self.model_combo.currentData()
+        self.renderer_options.set_model(model_data[0] if model_data else None, self.render_settings)
         self.project_form.setRowVisible(self.starting_image_row, self.uses_image_model())
         if 0 <= self.current_scene_index < len(self.scenes):
             self.set_scene_duration_choices(self.scenes[self.current_scene_index].duration_seconds)
         if self.thread is None:
             self.clear_scene_file_status()
+        self.schedule_estimate_refresh()
+
+    def model_selected(self):
+        """Use a different model's defaults when choosing it in the editor."""
+        model_data = self.model_combo.currentData()
+        self.saved_model_kind = model_data[1] if model_data else ""
+        if self.render_settings is not None:
+            self.renderer_options.set_model(model_data[0] if model_data else None)
+            self.render_settings = self.renderer_options.settings()
+        self.model_changed()
+
+    def renderer_options_changed(self):
+        """Store explicit renderer settings and refresh available scene durations."""
+        self.render_settings = self.renderer_options.settings()
+        self.model_changed()
+
+    def renderer_framing(self):
+        """Return the selected resolution and aspect ratio for quotes and rendering."""
+        settings = self.renderer_options.settings()
+        return settings["resolution"], settings["aspect_ratio"]
+
+    def independent_scene_framing(self):
+        """Return the model and framing used to find configured independent scene clips."""
+        if self.render_settings:
+            return self.current_model_id(), *self.renderer_framing()
+        return None
 
     def current_model_id(self):
         """Return the live model ID or the saved ID awaiting refresh."""
@@ -1721,6 +2335,10 @@ class ProjectWindow(QMainWindow):
 
     def models_loaded(self, options, message):
         """Install refreshed model options and keep the saved selection."""
+        self.live_models = options
+        self.title_video.set_models(options)
+        if self.setup_wizard is not None:
+            self.setup_wizard.set_models(options)
         wanted_model = self.current_model_id()
         self.model_combo.blockSignals(True)
         self.model_combo.clear()
@@ -1735,10 +2353,18 @@ class ProjectWindow(QMainWindow):
         self.append_log(message)
         if self.current_project_file and self.thread is None and self.music_thread is None:
             self.scan_existing_scene_clips()
+        self.prepare_loaded_title()
 
     def models_failed(self, message):
+        """Display an unsuccessful catalog refresh where it was requested."""
         self.append_log("Model refresh failed: " + message)
-        QMessageBox.warning(self, "Could not load models", message)
+        if self.pending_title_document is not None and self.title_source() == "generate" and self.title_thread is None:
+            self.pending_title_document = None
+            self.append_log("The title video could not be prepared without its model settings.")
+        if self.setup_wizard is not None:
+            self.setup_wizard.model_note.setText("Could not load models. " + message)
+        elif self.isVisible():
+            QMessageBox.warning(self, "Could not load models", message)
 
     def clear_model_worker(self):
         """Release the finished model refresh and reenable its menu action."""
@@ -1749,15 +2375,54 @@ class ProjectWindow(QMainWindow):
         self.model_worker = None
         self.model_thread = None
         self._update_project_actions()
+        if self.setup_wizard is not None:
+            self.setup_wizard.set_loading(False)
+        self.finish_status_close()
 
     def new_project(self):
-        """Start a blank project after checking for unsaved edits."""
-        if self._confirm_replace_project():
-            self._reset_project()
+        """Open the creation wizard after checking for unsaved edits."""
+        if not self._confirm_replace_project():
+            return
+        fallback = video.VideoModelOption(DEFAULT_PROJECT_MODEL, DEFAULT_PROJECT_MODEL,
+                                          durations=tuple(f"{value}s" for value in TAIL_DURATIONS))
+        wizard = NewProjectWizard(self, self.project_parent(), fallback, self.create_wizard_project)
+        wizard.set_models(self.live_models)
+        self.setup_wizard = wizard
+        wizard.refresh_requested.connect(lambda: self.load_models(parent=wizard))
+        wizard.currentIdChanged.connect(lambda _: self._load_wizard_models(wizard))
+        wizard.set_loading(self.model_thread is not None)
+        try:
+            wizard.exec()
+        finally:
+            self.setup_wizard = None
+            wizard.deleteLater()
+
+    def _load_wizard_models(self, wizard):
+        if wizard.currentPage() is wizard.renderer_page and self.api_key and not self.live_models:
+            self.load_models(parent=wizard)
+
+    def project_parent(self):
+        """Return the last parent folder used to create a project."""
+        videos = Path.home() / "Videos"
+        default = videos if videos.is_dir() else Path.home()
+        return self.settings.value("project_parent", str(default), type=str)
+
+    def create_wizard_project(self, paths, project_file, data, organize_assets):
+        """Write the new project, remember its parent, and populate the editor."""
+        remaining = create_project_document(paths, project_file, data, organize_assets=organize_assets)
+        self.settings.setValue("project_parent", str(paths.root.parent))
+        self.settings.sync()
+        self._apply_project(project_file, data, [Scene.from_dict(item) for item in data["scenes"]])
+        self.tabs.setCurrentWidget(self.project_tab)
+        if remaining:
+            self.append_log("Some originals could not be removed after organizing: " + ", ".join(path.name for path in remaining))
 
     def _reset_project(self):
         """Reset project data and show the same editor used at startup."""
         self.current_project_file = None
+        self.pending_title_document = None
+        self.render_settings = None
+        self.saved_model_kind = ""
         self.current_scene_index = -1
         self.scenes.clear()
         self.ready_scene_paths.clear()
@@ -1765,12 +2430,13 @@ class ProjectWindow(QMainWindow):
         self.preview_player.setSource(QUrl())
 
         self.project_name_edit.clear()
-        self.output_dir_edit.setText(str(Path.home() / "Videos"))
+        self.output_dir_edit.setText(self.project_parent())
         self.audio_edit.clear()
         self.audio_seconds = 0.0
         self.audio_info.setText("No audio selected")
         self.remove_audio_checkbox.setChecked(True)
-        self.model_combo.setCurrentIndex(0)
+        with QSignalBlocker(self.model_combo):
+            self.model_combo.setCurrentIndex(0)
         self.starting_image_edit.clear()
         self.style_edit.clear()
 
@@ -1780,7 +2446,11 @@ class ProjectWindow(QMainWindow):
         self.srt_path_edit.clear()
         self.whisper_model_combo.setCurrentText("small")
         self.title_image_edit.clear()
+        self.rendered_title_edit.clear()
+        self.title_source_combo.setCurrentIndex(0)
+        self.title_video.set_models(self.live_models, model_id="")
         self.title_duration_spin.setValue(5)
+        self.title_caption_edit.clear()
         self.burn_subtitles_checkbox.setChecked(False)
         self.subtitle_font_combo.setCurrentFont(self.subtitle_font_combo.font())
         self.subtitle_size_spin.setValue(22)
@@ -1789,6 +2459,7 @@ class ProjectWindow(QMainWindow):
         self.progress.setRange(0, 100)
         self.progress.resetFormat()
         self.progress.reset()
+        self.model_changed()
         self.add_scene(self.scene_duration_choices()[-1])
         self.tabs.setCurrentWidget(self.project_tab)
         self.project_name_edit.setFocus()
@@ -1814,8 +2485,12 @@ class ProjectWindow(QMainWindow):
         """Serialize the editable project and its project-relative asset paths."""
         self.commit_scene_editor()
         root = Path(self.output_dir_edit.text()).expanduser().resolve()
+        title_source = self.title_source()
+        title_model = self.title_video.selection()[0] if title_source == "generate" else ""
+        image_path = self.rendered_title_edit.text() if title_source == "generate_image" else self.title_image_path()
+        video_path = self.rendered_title_edit.text() if title_source == "generate" else ""
 
-        return {
+        data = {
             "version": 2,
             "project_name": self.project_name_edit.text().strip(),
             "output_directory": str(root),
@@ -1837,10 +2512,21 @@ class ProjectWindow(QMainWindow):
                     "font_name": self.subtitle_font_combo.currentFont().family(),
                     "font_size": self.subtitle_size_spin.value(),
                 },
-                "title_image_path": stored_project_path(self.title_image_edit.text(), root),
-                "title_duration_seconds": self.title_duration_spin.value(),
+                "title_source": title_source,
+                "title_video_model": title_model,
+                "title_image_path": stored_project_path(image_path, root),
+                "title_video_path": stored_project_path(video_path, root),
+                "title_duration_seconds": self.title_card_seconds() or self.title_duration_spin.value(),
+                "title_caption": self.title_caption_edit.text().strip(),
             },
         }
+        if self.render_settings is not None:
+            data["render_settings"] = self.render_settings.copy()
+        model_data = self.model_combo.currentData()
+        kind = model_data[1] if model_data and self.render_settings is not None else self.saved_model_kind
+        if kind:
+            data["video_model_kind"] = kind
+        return data
 
     def save_project_dialog(self):
         """Save to the active project file, prompting only for the first save."""
@@ -1871,7 +2557,8 @@ class ProjectWindow(QMainWindow):
 
     def load_project_dialog(self):
         """Restore a saved project, its assets, and its model selection."""
-        path, _ = QFileDialog.getOpenFileName(self, "Open Video Project", self.output_dir_edit.text(), "Video project (*.json)")
+        initial = self.output_dir_edit.text() if self.current_project_file else self.project_parent()
+        path, _ = QFileDialog.getOpenFileName(self, "Open Video Project", initial, "Video project (*.json)")
         if not path:
             return
         try:
@@ -1880,24 +2567,146 @@ class ProjectWindow(QMainWindow):
             scenes = [Scene.from_dict(item) for item in data.get("scenes", [])]
             if not scenes:
                 raise ValueError("The project contains no scenes.")
+            if self._confirm_replace_project():
+                self._apply_project(project_file, data, scenes)
+                self.pending_title_document = data
+                if self.api_key and not self.live_models:
+                    self.load_models()
+                self.prepare_loaded_title()
         except Exception as exc:
             QMessageBox.critical(self, "Could not load project", str(exc))
+
+    def prepare_loaded_title(self):
+        """Resolve the active title asset when opening an existing project."""
+        if self.pending_title_document is None or self.title_thread is not None:
             return
+        source = self.title_source()
+        saved_path = self.title_preview_path()
+        if source == "none" or (saved_path and TitleAsset(
+            saved_path, self.title_card_seconds(), video=source == "generate",
+        ).is_ready()):
+            self.pending_title_document = None
+            return
+        if source == "generate" and not self.title_video.selection()[1] and not self.live_models:
+            if self.model_thread is not None:
+                return
+            if self.ensure_api_key():
+                self.load_models()
+            else:
+                self.pending_title_document = None
+            return
+
+        try:
+            paths = self.project_paths()
+            slug = project_slug(self.project_name_edit.text())
+            still_request = None if source == "generate" else self._generated_title_still_request(paths, slug)
+            asset = project_title_asset(
+                paths, slug, "", self.title_card_seconds(), still_request, self.title_video_request(),
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.title_preparation_failed(str(exc))
+            return
+        self.prepare_title_asset(asset)
+
+    def prepare_title_asset(self, asset):
+        """Reuse a cached title or start the background worker for a missing one."""
+        if asset.is_ready():
+            self.title_preparation_finished(str(asset.path))
+            return
+        if not self.ensure_api_key():
+            self.pending_title_document = None
+            return
+
+        self.title_thread = QThread(self)
+        self.title_worker = ProjectTitleWorker(self.api_key, asset)
+        self.title_worker.moveToThread(self.title_thread)
+        self.title_thread.started.connect(self.title_worker.run)
+        self.title_worker.progress.connect(self.update_progress)
+        self.title_worker.billing_state.connect(self.set_billing_state)
+        self.title_worker.seedance_consent_required.connect(self.handle_consent)
+        self.title_worker.finished.connect(self.title_preparation_finished)
+        self.title_worker.failed.connect(self.title_preparation_failed)
+        self.title_worker.cancelled.connect(self.generation_cancelled)
+        self.title_worker.finished.connect(self.title_thread.quit)
+        self.title_worker.failed.connect(self.title_thread.quit)
+        self.title_worker.cancelled.connect(self.title_thread.quit)
+        self.title_thread.finished.connect(self.clear_title_worker)
+        self.set_generating(True)
+        self.title_thread.start()
+
+    @Slot(str)
+    def show_rendered_title(self, path):
+        """Display the generated title file under its source type."""
+        if self.title_source() != "generate":
+            self.title_source_combo.setCurrentIndex(self.title_source_combo.findData("generate_image"))
+        self.rendered_title_edit.setText(path)
+        self.schedule_estimate_refresh()
+
+    @Slot(str)
+    def title_preparation_finished(self, path):
+        """Show the prepared title and persist it when it was generated on open."""
+        original = self.pending_title_document
+        self.pending_title_document = None
+        self.show_rendered_title(path)
+        self.append_log(f"Title ready: {path}")
+        if original is None:
+            return
+        try:
+            data = json.loads(self.current_project_file.read_text(encoding="utf-8"))
+            if data != original:
+                self.append_log("The project file changed on disk. Use Save Project to record the title file.")
+                return
+            source = self.title_source()
+            stored = stored_project_path(path, self.project_paths().root)
+            fields = {"title_source": source, "title_image_path": stored if source == "generate_image" else "",
+                      "title_video_path": stored if source == "generate" else ""}
+            data.setdefault("music_video", {}).update(fields)
+            save_project(self.current_project_file, data)
+            self.saved_project_data = self.project_payload()
+        except (OSError, ValueError) as exc:
+            self.append_log(f"Could not save the title path in the project: {exc}")
+
+    @Slot(str)
+    def title_preparation_failed(self, message):
+        """Keep the loaded project available when the title cannot be prepared."""
+        self.pending_title_document = None
+        self.append_log(f"Could not prepare the title card: {message}")
+        QMessageBox.warning(self, "Could not prepare title card", message)
+
+    def clear_title_worker(self):
+        """Release the title worker and return control to the project editor."""
+        self.title_worker.deleteLater()
+        self.title_thread.deleteLater()
+        self.title_worker = None
+        self.title_thread = None
+        self.pending_title_document = None
+        self.billed_generation_active = False
+        self.set_generating(False)
+        self.refresh_balance()
+        if self.rendered_title_edit.text() and self.tabs.currentWidget() is self.status_tab:
+            self.tabs.setCurrentWidget(self.render_tab)
+
+    def _apply_project(self, project_file, data, scenes):
+        """Populate the editor from either a newly created or an existing document."""
+        self.pending_title_document = None
         version = int(data.get("version", 1))
-        root_value = str(data.get("output_directory", "")).strip()
-        root = Path(root_value).expanduser() if root_value else project_file.parent
-        if not root.is_absolute():
-            root = project_file.parent / root
-        root = root.resolve()
+        root = project_document_root(project_file, data)
 
         def loaded_path(value):
             return resolve_project_path(value, root, project_file, version)
 
-        if not self._confirm_replace_project():
-            return
         self.preview_player.stop()
         self.preview_player.setSource(QUrl())
+        self.log.clear()
+        self.progress.setRange(0, 100)
+        self.progress.resetFormat()
+        self.progress.reset()
+        self.ready_scene_paths.clear()
+        self.current_scene_index = -1
         self.current_project_file = project_file
+        renderer = data.get("render_settings")
+        self.render_settings = renderer.copy() if isinstance(renderer, dict) else None
+        self.saved_model_kind = str(data.get("video_model_kind", ""))
         self.project_name_edit.setText(str(data.get("project_name", "")))
         self.output_dir_edit.setText(str(root))
         self.audio_edit.setText(loaded_path(data.get("audio_path", "")))
@@ -1910,6 +2719,14 @@ class ProjectWindow(QMainWindow):
         self.lyrics_edit.setPlainText(str(music.get("lyrics_text", "")))
         self.vocal_edit.setText(loaded_path(music.get("vocals_path", "")))
         srt_path = loaded_path(music.get("srt_path", ""))
+        if not srt_path:
+            try:
+                generated = ProjectPaths(root).output / f"{project_slug(self.project_name_edit.text())}.srt"
+            except ValueError:
+                pass
+            else:
+                if generated.is_file():
+                    srt_path = str(generated)
         self.srt_path_edit.setText(srt_path)
         self.srt_edit.clear()
         if srt_path and Path(srt_path).is_file():
@@ -1917,8 +2734,24 @@ class ProjectWindow(QMainWindow):
                 self.srt_edit.setPlainText(Path(srt_path).read_text(encoding="utf-8-sig"))
             except OSError as exc:
                 self.append_log(f"Could not read saved SRT: {exc}")
-        self.title_image_edit.setText(loaded_path(music.get("title_image_path", "")))
-        self.title_duration_spin.setValue(int(music.get("title_duration_seconds", 5)))
+        title_image = loaded_path(music.get("title_image_path", ""))
+        title_source = music.get("title_source", "image")
+        title_duration = int(music.get("title_duration_seconds", 5))
+        self.title_image_edit.setText(title_image if title_source == "image" else "")
+        source_option = "none" if title_source == "image" and not title_image else title_source
+        self.title_source_combo.setCurrentIndex(max(0, self.title_source_combo.findData(source_option)))
+        self.title_duration_spin.setValue(5 if title_source == "generate" else title_duration)
+        self.title_video.set_models(
+            self.live_models, model_id=str(music.get("title_video_model", "")),
+            duration=title_duration if title_source == "generate" else None,
+        )
+        if title_source == "generate_image":
+            self.rendered_title_edit.setText(title_image)
+        elif title_source == "generate":
+            self.rendered_title_edit.setText(loaded_path(music.get("title_video_path", "")))
+        else:
+            self.rendered_title_edit.clear()
+        self.title_caption_edit.setText(str(music.get("title_caption", "")))
         whisper = str(music.get("whisper_model", "small"))
         if self.whisper_model_combo.findText(whisper) >= 0:
             self.whisper_model_combo.setCurrentText(whisper)
@@ -1932,17 +2765,15 @@ class ProjectWindow(QMainWindow):
                 break
         self.subtitle_size_spin.setValue(int(subtitle_style.get("font_size", 22)))
         self.scenes = scenes
-        self.ready_scene_paths.clear()
         for index, scene in enumerate(self.scenes, 1):
             scene.number = index
-        self.current_scene_index = -1
+        with QSignalBlocker(self.model_combo):
+            self.select_project_model(str(data.get("video_model") or DEFAULT_PROJECT_MODEL))
+        self.model_changed()
         self.refresh_scene_list()
         self.scene_list.setCurrentRow(0)
-        wanted_model = str(data.get("video_model", ""))
-        if wanted_model:
-            self.select_project_model(wanted_model)
         self.saved_project_data = self.project_payload()
-        self.append_log(f"Loaded project: {path}")
+        self.append_log(f"Opened project: {project_file}")
         self.scan_existing_scene_clips()
 
     def validate_generation(self):
@@ -1955,7 +2786,7 @@ class ProjectWindow(QMainWindow):
         audio_path = self.audio_edit.text().strip()
         if audio_path and not Path(audio_path).is_file():
             raise FileNotFoundError(f"The soundtrack does not exist:\n{audio_path}")
-        title_path = self.title_image_edit.text().strip()
+        title_path = self.title_image_path()
         if title_path and not Path(title_path).is_file():
             raise FileNotFoundError(f"The title image does not exist:\n{title_path}")
         if self.burn_subtitles_checkbox.isChecked():
@@ -1963,7 +2794,7 @@ class ProjectWindow(QMainWindow):
             if not srt_text:
                 raise ValueError("Create or import subtitles before enabling subtitle burn-in.")
             cues = parse_srt(srt_text)
-            media_duration = self.audio_seconds + (self.title_duration_spin.value() if title_path else 0)
+            media_duration = (self.audio_seconds or sum(scene.duration_seconds for scene in self.scenes)) + self.title_card_seconds()
             validate_cues(cues, media_duration or None)
         if not self.scenes:
             raise ValueError("Add at least one scene to the queue.")
@@ -1971,7 +2802,15 @@ class ProjectWindow(QMainWindow):
         if not model_data:
             raise ValueError("Refresh and select a current video model.")
         option, kind = model_data
+        self.validate_renderer_framing(option)
+        durations = self.scene_duration_choices()
+        if self.render_settings and any(scene.duration_seconds not in durations for scene in self.scenes):
+            raise ValueError("Adjust the scene lengths to fit the selected model and maximum segment length.")
         return slug, audio_path, option, kind
+
+    def validate_renderer_framing(self, option):
+        """Report saved framing values that the live model no longer advertises."""
+        validate_video_framing(option, *self.renderer_framing())
 
     def quote_configuration(self, scenes=None):
         """Return the live model settings needed for a preflight quote."""
@@ -1983,63 +2822,72 @@ class ProjectWindow(QMainWindow):
         if not model_data:
             raise ValueError("Refresh and select a current video model.")
         option, _kind = model_data
+        self.validate_renderer_framing(option)
+        supported = self.scene_duration_choices()
         unsupported = [
             scene.duration_seconds
             for scene in target_scenes
-            if f"{scene.duration_seconds}s" not in option.durations
+            if scene.duration_seconds not in supported
         ]
         if unsupported:
-            raise ValueError(f"The selected model does not support {unsupported[0]}-second scenes.")
-        resolution, aspect_ratio = project_model_framing(option)
+            raise ValueError(f"Adjust the model or segment limit for {unsupported[0]}-second scenes.")
+        resolution, aspect_ratio = self.renderer_framing()
         return option, resolution, aspect_ratio
 
+    def schedule_estimate_refresh(self, *_args):
+        """Mark the displayed quote stale and recheck after editing settles."""
+        self.estimate_revision += 1
+        if self.status_closing or not self.current_project_file:
+            return
+        if not self.api_key:
+            self.estimate_label.setText("Render estimate: API key required")
+            return
+        self.estimate_label.setText("Render estimate: updating…")
+        self.estimate_label.setToolTip("")
+        self.estimate_timer.start()
+
+    def render_estimate_plan(self):
+        """Capture the current editor state for pricing on a background thread."""
+        self.commit_scene_editor()
+        if not self.scenes:
+            raise ValueError("Add at least one scene to estimate the render.")
+        model_data = self.model_combo.currentData()
+        if not model_data:
+            raise ValueError("Refresh and select a current video model.")
+        paths = self.project_paths()
+        slug = project_slug(self.project_name_edit.text())
+        title = project_title_asset(
+            paths, slug, self.title_image_path(), self.title_card_seconds(),
+            self.title_still_request(paths, slug), self.title_video_request(),
+        )
+        return partial(render_quote_requests, paths, slug, deepcopy(self.scenes), deepcopy(self.characters),
+                       self.style_edit.toPlainText().strip(), model_data, self.renderer_framing(),
+                       self.independent_scene_framing(), self.scene_duration_choices(),
+                       self.starting_image_edit.text().strip(), title)
+
     def estimate_cost(self):
-        """Quote scenes that need generation, using the opening frame for auto framing."""
-        if self.cost_thread is not None or self.thread is not None:
+        """Refresh the render estimate and show its details on request."""
+        if self.ensure_api_key():
+            self.refresh_estimate(manual=True)
+
+    def refresh_estimate(self, manual=False):
+        """Start one background estimate for the current editor revision."""
+        if self.status_closing or not self.api_key or (not manual and not self.current_project_file):
             return
-        pending_scenes = self.scan_existing_scene_clips()
-        if not pending_scenes:
-            message = "Estimated video generation cost: 0.0000 credits"
-            self.append_log(message + " (all scene clips are reusable).")
-            QMessageBox.information(
-                self,
-                "Cost estimate",
-                message + "\n\nAll scene clips already exist and passed validation.",
-            )
+        if any(thread is not None for thread in (self.cost_thread, self.thread, self.title_thread, self.music_thread)):
             return
-        if not self.ensure_api_key():
-            return
+        self.cost_is_manual = manual
+        self.cost_revision = self.estimate_revision
+        self.estimate_timer.stop()
         try:
-            option, resolution, aspect_ratio = self.quote_configuration(pending_scenes)
-            source_data_url = None
-            opening_image_pending = False
-            starting_image = self.starting_image_edit.text().strip()
-            if self.uses_image_model():
-                if not starting_image:
-                    source_data_url = self.cached_project_opening_image(aspect_ratio)
-                    opening_image_pending = source_data_url is None
-                elif aspect_ratio == "auto":
-                    source_data_url = starting_image_data_url(starting_image)
-        except Exception as exc:
-            QMessageBox.warning(self, "Cannot estimate cost", str(exc))
+            plan = self.render_estimate_plan()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.cost_estimate_failed(str(exc))
+            self.cost_is_manual = False
             return
-        durations = [scene.duration_seconds for scene in pending_scenes]
-        self.append_log(
-            f"Requesting estimate for {len(durations)} scenes needing generation with {option.model_id}: "
-            + ", ".join(f"{duration}s" for duration in durations)
-        )
-        if opening_image_pending:
-            self.append_log("The video quote excludes the separate opening-image charge.")
+        self.estimate_label.setText("Render estimate: updating…")
         self.cost_thread = QThread(self)
-        self.cost_worker = ProjectCostWorker(
-            self.api_key,
-            option.model_id,
-            durations,
-            resolution,
-            aspect_ratio,
-            source_data_url if aspect_ratio == "auto" else None,
-            opening_image_pending,
-        )
+        self.cost_worker = ProjectCostWorker(self.api_key, plan)
         self.cost_worker.moveToThread(self.cost_thread)
         self.cost_thread.started.connect(self.cost_worker.run)
         self.cost_worker.finished.connect(self.cost_estimate_finished)
@@ -2050,25 +2898,34 @@ class ProjectWindow(QMainWindow):
         self._update_project_actions()
         self.cost_thread.start()
 
-    def cost_estimate_finished(self, total, opening_image_pending):
-        """Display the live video quote and any separate opening-image charge."""
-        message = f"Estimated video generation cost: {total:.4f} credits"
-        self.append_log(message)
-        image_note = ""
-        if opening_image_pending:
-            image_note = "\n\nGenerating the opening image is a separate charge."
-        QMessageBox.information(
-            self,
-            "Cost estimate",
-            message
-            + "\n\nVenice quotes video in USD; account credits are valued 1:1 with USD. "
-            "This is a live estimate, so the amount charged may differ."
-            + image_note,
-        )
+    @Slot(float, int, object, object)
+    def cost_estimate_finished(self, total, count, unpriced, reusable):
+        """Publish the quote only if it still matches the current editor settings."""
+        if self.status_closing or self.cost_revision != self.estimate_revision:
+            return
+        self.ready_scene_paths = reusable
+        self.refresh_scene_list_preserving_row()
+        message = f"Render estimate: ${total:.4f} USD"
+        detail = f"{count} media items need generation." if count else "All requested media files are reusable."
+        if unpriced:
+            message += " + image charges"
+            detail += "\nPrice unavailable for: " + ", ".join(unpriced) + "."
+        self.estimate_label.setText(message)
+        self.estimate_label.setToolTip(detail)
+        if self.cost_is_manual:
+            self.append_log(message)
+            QMessageBox.information(self, "Render estimate", f"{message}\n\n{detail}")
 
+    @Slot(str)
     def cost_estimate_failed(self, message):
-        self.append_log("Cost estimate unavailable: " + message)
-        QMessageBox.warning(self, "Cost estimate unavailable", message)
+        """Show failures in the status bar and reserve dialogs for explicit requests."""
+        if self.status_closing or self.cost_revision != self.estimate_revision:
+            return
+        self.estimate_label.setText("Render estimate: unavailable")
+        self.estimate_label.setToolTip(message)
+        if self.cost_is_manual:
+            self.append_log("Cost estimate unavailable: " + message)
+            QMessageBox.warning(self, "Cost estimate unavailable", message)
 
     def clear_cost_worker(self):
         """Release the finished quote and update the available commands."""
@@ -2078,15 +2935,23 @@ class ProjectWindow(QMainWindow):
             self.cost_thread.deleteLater()
         self.cost_worker = None
         self.cost_thread = None
+        self.cost_is_manual = False
         self._update_project_actions()
+        if not self.status_closing and self.cost_revision != self.estimate_revision:
+            self.estimate_timer.start()
+        self.finish_status_close()
 
     def generate(self):
         """Start the project renderer using the validated scene plan."""
-        if self.thread is not None or self.cost_thread is not None or not self.ensure_api_key():
+        if self.thread is not None or self.title_thread is not None or self.cost_is_manual:
+            return
+        if not self.ensure_api_key():
             return
         try:
             paths = self.prepare_project_assets()
             slug, audio_path, option, kind = self.validate_generation()
+            title_request = self.title_video_request()
+            title_still_request = self.title_still_request(paths, slug)
             srt_path = ""
             if self.srt_edit.toPlainText().strip():
                 cues = parse_srt(self.srt_edit.toPlainText())
@@ -2114,7 +2979,7 @@ class ProjectWindow(QMainWindow):
                 return
         project_file = self.current_project_file or paths.root / f"{slug}.venice-video-project.json"
         project_data = self.project_payload()
-        resolution, aspect_ratio = project_model_framing(option)
+        resolution, aspect_ratio = self.renderer_framing()
         self.log.clear()
         self.progress.setRange(0, len(self.scenes))
         self.progress.setValue(0)
@@ -2125,7 +2990,12 @@ class ProjectWindow(QMainWindow):
         self.set_generating(True)
         self.append_log(f"Model: {option.model_id} ({kind})")
         self.append_log(f"Plan: {len(self.scenes)} scenes, " + ", ".join(f"{scene.duration_seconds}s" for scene in self.scenes))
-        self.append_log("Final audio: " + ("MP3 replaces generated audio (stereo)" if self.remove_audio_checkbox.isChecked() else "MP3 mixed with generated audio (stereo)"))
+        if audio_path:
+            audio_message = ("Stereo soundtrack" if self.remove_audio_checkbox.isChecked()
+                             else "Stereo soundtrack mixed with clip audio")
+        else:
+            audio_message = "Silent" if self.remove_audio_checkbox.isChecked() else "Retaining clip audio"
+        self.append_log(f"Final audio: {audio_message}")
         self.worker = ProjectGenerationWorker(
             self.api_key,
             list(self.scenes),
@@ -2139,8 +3009,8 @@ class ProjectWindow(QMainWindow):
             kind,
             resolution,
             aspect_ratio,
-            self.title_image_edit.text().strip(),
-            self.title_duration_spin.value(),
+            self.title_image_path(),
+            self.title_card_seconds(),
             srt_path,
             self.burn_subtitles_checkbox.isChecked(),
             self.subtitle_font_combo.currentFont().family(),
@@ -2148,11 +3018,15 @@ class ProjectWindow(QMainWindow):
             starting_image=self.starting_image_edit.text().strip(),
             project_file=project_file,
             project_data=project_data,
+            title_caption=self.title_caption_edit.text(),
+            title_video_request=title_request,
+            title_still_request=title_still_request,
         )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.update_progress)
         self.worker.scene_ready.connect(self.scene_clip_ready)
+        self.worker.title_ready.connect(self.show_rendered_title)
         self.worker.project_saved.connect(self.generation_project_saved)
         self.worker.billing_state.connect(self.set_billing_state)
         self.worker.seedance_consent_required.connect(self.handle_consent)
@@ -2173,13 +3047,14 @@ class ProjectWindow(QMainWindow):
             detail += f"\nPrivacy: {privacy_url}"
         accepted = QMessageBox.question(
             self,
-            f"Consent required for scene {scene_number}",
+            f"Consent required for scene {scene_number}" if scene_number else "Consent required for title video",
             detail + "\n\nDo you consent and want to continue?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         ) == QMessageBox.Yes
-        if self.worker:
-            self.worker.set_seedance_consent_response(accepted)
+        worker = self.worker or self.title_worker
+        if worker:
+            worker.set_seedance_consent_response(accepted)
 
     @Slot(int, str)
     def update_progress(self, value, message):
@@ -2223,7 +3098,7 @@ class ProjectWindow(QMainWindow):
 
     def cancel_generation(self):
         """Request cancellation, confirming if a billable request is active."""
-        worker = self.worker or self.music_worker
+        worker = self.worker or self.music_worker or self.title_worker
         if worker is None:
             return
         if self.billed_generation_active:
@@ -2250,35 +3125,55 @@ class ProjectWindow(QMainWindow):
         self.thread = None
         self.billed_generation_active = False
         self.set_generating(False)
+        self.refresh_balance()
 
     def set_generating(self, generating):
-        """Keep the Status tab interactive while locking project edits."""
+        """Allow tab navigation while protecting project edits during a background job."""
         if generating:
+            self.estimate_revision += 1
+            self.estimate_timer.stop()
             self.preview_player.stop()
             self.tabs.setCurrentWidget(self.status_tab)
+        else:
+            self.schedule_estimate_refresh()
         for index in range(self.tabs.count()):
-            if self.tabs.widget(index) is not self.status_tab:
-                self.tabs.setTabEnabled(index, not generating)
+            page = self.tabs.widget(index)
+            if page is not self.status_tab:
+                page.setDisabled(generating)
         self._update_project_actions()
 
     def _update_project_actions(self):
         """Keep the button and menu states aligned with background work."""
-        generating = self.thread is not None or self.music_thread is not None
-        busy = generating or self.cost_thread is not None
+        generating = any(thread is not None for thread in (self.thread, self.music_thread, self.title_thread))
+        busy = generating or self.cost_is_manual
         self.new_button.setDisabled(busy)
         self.new_action.setDisabled(busy)
         self.open_action.setDisabled(busy)
         self.save_action.setDisabled(generating)
         self.refresh_models_action.setDisabled(generating or self.model_thread is not None)
         self.generate_button.setDisabled(busy)
-        self.estimate_button.setDisabled(busy)
+        self.estimate_button.setDisabled(busy or self.cost_thread is not None)
         self.cancel_button.setEnabled(generating)
 
     def append_log(self, message):
         self.log.append(str(message).replace("\n", "<br>"))
 
+    def stop_status_refreshes(self):
+        """Stop new timer-driven requests while the window closes."""
+        self.status_closing = True
+        self.balance_timer.stop()
+        self.estimate_timer.stop()
+
+    def finish_status_close(self):
+        """Finish closing after any in-flight account or estimate request returns."""
+        if self.status_closing and all(thread is None for thread in (self.balance_thread, self.cost_thread, self.model_thread)):
+            if self.isVisible():
+                QTimer.singleShot(0, self.close)
+            else:
+                QApplication.instance().quit()
+
     def closeEvent(self, event):
-        if self.thread is not None and self.thread.isRunning():
+        if any(thread is not None and thread.isRunning() for thread in (self.thread, self.title_thread, self.music_thread)):
             QMessageBox.information(self, "Generation active", "Wait for the active generation to finish before closing.")
             event.ignore()
             return
@@ -2286,17 +3181,24 @@ class ProjectWindow(QMainWindow):
             QMessageBox.information(self, "Models loading", "Wait for model loading to finish before closing.")
             event.ignore()
             return
-        if self.cost_thread is not None and self.cost_thread.isRunning():
+        if self.cost_thread is not None and self.cost_thread.isRunning() and self.cost_is_manual:
             QMessageBox.information(self, "Estimate active", "Wait for the cost estimate to finish before closing.")
+            event.ignore()
+            return
+        self.stop_status_refreshes()
+        if self.balance_thread is not None or self.cost_thread is not None:
+            self.setEnabled(False)
             event.ignore()
             return
         event.accept()
 
 
 def main():
+    """Launch the editor and require a project before editing."""
     app = QApplication(sys.argv)
     window = ProjectWindow()
     window.show()
+    QTimer.singleShot(0, window.startup_project)
     sys.exit(app.exec())
 
 

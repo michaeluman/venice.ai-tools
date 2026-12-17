@@ -181,18 +181,12 @@ import, editing, and export remain available without those packages.
 
 This application is intended for longer videos authored scene by scene:
 
-1. Enter a project name and choose a dedicated project directory.
-2. Select a soundtrack. FFprobe reads its duration and creates a scene queue. The completed video is trimmed to the soundtrack.
-3. Enter the overall visual style. It is prepended to every scene prompt.
-4. Create reusable characters with a name, text description, and optional reference image. Characters are stored in `~/.local/share/venice-ai-video/characters.json` and can be inspected, renamed, edited, or deleted.
-5. Select each queued scene, write its prompt, and check the characters appearing in it.
-6. Choose a model. For **Image-to-video**, choose a **Starting image** or leave the field blank to generate it from the first scene. Use **Rebuild from Audio** to plan clips using the model's supported lengths. Each later scene starts from the prior scene's final frame. For independent 30-second scenes, **Reference-to-video** uses the checked character images and **Text-to-video** uses their descriptions.
-7. Select **Estimate Cost** to retrieve and display a live quote in Venice credits without queueing any video jobs.
-8. Enter/import lyrics, optionally isolate vocals with Demucs, create a timed SRT with faster-whisper, and review it in the editor.
-9. Optionally choose a 5–10 second still title card plus the subtitle font and size.
-10. Select **Start Generation**. Reusable clips are stored in `video/scenes`; uncaptioned, captioned, and SRT outputs are stored in `video/output`. On later runs, existing valid scenes are reused.
-
-By default, all model-generated audio is removed and the MP3 is encoded as the final stereo AAC track. Clear the audio-removal checkbox to mix model-generated audio with the MP3 instead. The editable project is automatically saved beside the output as `<project>.venice-video-project.json`; it can also be saved or loaded manually.
+1. Open an existing project or choose **New Project**. The wizard remembers your parent directory and creates a folder named after the project.
+2. Describe the overall video style, then choose your video model, resolution, aspect ratio, and maximum segment length. For **Image-to-video**, choose a starting image or generate it from the first scene at render time. Each later scene starts from the previous scene's final frame.
+3. Optionally choose an MP3 or WAV soundtrack and a title card with a caption. Supply a still image, leave it blank to generate a still from the overall style, or choose a text-to-video model to generate a video title. A soundtrack creates a scene queue sized to cover its duration.
+4. Select **Create Project** to save the project JSON and open the editor. Add an overall visual style, create any recurring characters, and write each scene prompt.
+5. For a music video, enter or import lyrics, optionally isolate vocals with Demucs, and review timed SRT subtitles before rendering.
+6. Select **Estimate Cost** for a live Venice quote. **Start Generation** saves and renders the project. Reusable scenes are stored in `video/scenes` and final videos and subtitles in `video/output`.
 
 Loading a project immediately scans its expected scene files and marks valid,
 correctly timed clips with checkmarks. Cost estimates exclude those reusable

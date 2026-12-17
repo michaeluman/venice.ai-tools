@@ -41,8 +41,13 @@ class ProjectPaths:
     def temporary(self):
         return self.root / "tmp"
 
+    @property
+    def metadata(self):
+        """Return the folder for project sidecar metadata."""
+        return self.root / "metadata"
+
     def create(self):
-        for path in (self.audio, self.images, self.scenes, self.output, self.temporary):
+        for path in (self.audio, self.images, self.scenes, self.output, self.temporary, self.metadata):
             path.mkdir(parents=True, exist_ok=True)
         return self
 
@@ -188,33 +193,111 @@ def extract_vocals(audio_path, output_directory, cancel_event=None, on_process=N
 
 
 def transcribe_words(vocal_path, model_name="small", cancel_event=None):
-    """Transcribe vocals with faster-whisper and return timestamped words."""
+    """Transcribe the vocal stem and recover singing skipped by the voice filter."""
     try:
         from faster_whisper import WhisperModel
+        from faster_whisper.audio import decode_audio
     except ImportError as exc:
         raise RuntimeError(
             "faster-whisper is not installed. Install it with: pip install faster-whisper"
         ) from exc
     model = WhisperModel(model_name, device="auto", compute_type="int8")
-    # Singing can score lower than speech in the voice activity detector.
-    segments, _info = model.transcribe(
-        str(vocal_path),
-        word_timestamps=True,
+    sample_rate = model.feature_extractor.sampling_rate
+    _check_transcription_cancelled(cancel_event)
+    samples = decode_audio(str(vocal_path), sampling_rate=sample_rate)
+    _check_transcription_cancelled(cancel_event)
+    settings = {"word_timestamps": True, "condition_on_previous_text": False}
+    segments, info = model.transcribe(
+        samples,
         vad_filter=True,
         vad_parameters={"threshold": 0.25, "min_silence_duration_ms": 900},
-        condition_on_previous_text=False,
+        **settings,
     )
-    words = []
-    for segment in segments:
-        if _cancelled(cancel_event):
-            raise OperationCancelled("Transcription cancelled.")
-        for word in segment.words or ():
-            text = str(word.word).strip()
-            if text and word.start is not None and word.end is not None:
-                words.append(TimedWord(float(word.start), float(word.end), text))
+    words = list(_transcribed_words(segments, cancel_event))
+    windows = _missed_vocal_windows(samples, sample_rate, words)
+    _check_transcription_cancelled(cancel_event)
+    if windows:
+        recovered, _info = model.transcribe(
+            samples, language=info.language, vad_filter=False,
+            clip_timestamps=[timestamp for window in windows for timestamp in window],
+            **settings,
+        )
+        words = _merge_recovered_words(words, _transcribed_words(recovered, cancel_event), windows)
+    _check_transcription_cancelled(cancel_event)
     if not words:
         raise RuntimeError("Speech-to-text did not identify any timestamped words in the vocal track.")
     return words
+
+
+def _check_transcription_cancelled(cancel_event):
+    if _cancelled(cancel_event):
+        raise OperationCancelled("Transcription cancelled.")
+
+
+def _transcribed_words(segments, cancel_event):
+    for segment in segments:
+        _check_transcription_cancelled(cancel_event)
+        for word in segment.words or ():
+            text = str(word.word).strip()
+            if text and word.start is not None and word.end is not None:
+                yield TimedWord(float(word.start), float(word.end), text)
+    _check_transcription_cancelled(cancel_event)
+
+
+def _missed_vocal_windows(samples, sample_rate, words):
+    """Find sustained energy in gaps between words in the isolated vocal stem."""
+    import numpy as np
+
+    frame_size = sample_rate // 5
+    frame_seconds = frame_size / sample_rate
+    frame_count = len(samples) // frame_size
+    if not frame_count:
+        return []
+    frames = samples[:frame_count * frame_size].reshape(frame_count, frame_size)
+    levels = np.sqrt(np.mean(frames * frames, axis=1))
+    recognized = np.zeros(frame_count, dtype=bool)
+    for word in words:
+        first = max(0, int(word.start / frame_seconds))
+        last = int(word.end / frame_seconds) + 1
+        recognized[first:last] = True
+    reference = np.percentile(levels[recognized], 75) if recognized.any() else np.max(levels)
+    # Measure relative to the voice level so quieter stems keep their usable passages.
+    active = np.flatnonzero(levels > max(reference * 0.08, np.max(levels) * 0.025))
+    windows = []
+    end_of_audio = len(samples) / sample_rate
+    previous_end = 0.0
+    for word in [*words, TimedWord(end_of_audio, end_of_audio, "")]:
+        if word.start - previous_end >= 1.0:
+            left = int(np.searchsorted(active, previous_end / frame_seconds, side="left"))
+            right = int(np.searchsorted(active, word.start / frame_seconds, side="left"))
+            gap = active[left:right]
+            for run in np.split(gap, np.flatnonzero(np.diff(gap) > 5) + 1):
+                if len(run) < 3:
+                    continue
+                start = max(previous_end, (run[0] - 2) * frame_seconds)
+                end = min(word.start, (run[-1] + 3) * frame_seconds)
+                windows.append((float(start), float(end)))
+        previous_end = max(previous_end, word.end)
+    return windows
+
+
+def _merge_recovered_words(words, recovered, windows):
+    """Keep first-pass words and insert recovered words only inside the replayed gaps."""
+    complete = list(words)
+    window = iter(windows)
+    start, end = next(window)
+    for word in recovered:
+        midpoint = (word.start + word.end) / 2
+        while midpoint >= end:
+            next_window = next(window, None)
+            if next_window is None:
+                return sorted(complete, key=lambda word: word.start)
+            start, end = next_window
+        if start <= midpoint:
+            clipped_start, clipped_end = max(start, word.start), min(end, word.end)
+            if clipped_end > clipped_start:
+                complete.append(TimedWord(clipped_start, clipped_end, word.text))
+    return sorted(complete, key=lambda word: word.start)
 
 
 def lyric_lines(text):
@@ -515,34 +598,35 @@ def make_title_clip(image_path, output_path, duration, cancel_event=None):
     return output_path
 
 
-def prepend_title_card(input_video, image_path, output_path, duration, cancel_event=None, *, preserve_audio=False):
-    """Prepend a 1920x1080 title card, delaying any retained scene audio."""
+def prepend_title_card(input_video, image_path, output_path, duration, cancel_event=None, *,
+                       preserve_audio=False, frame_size=(1920, 1080), generated_video=False):
+    """Prepend a still or generated title card, delaying any retained scene audio."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg was not found on PATH.")
     duration = float(duration)
-    if not 5 <= duration <= 10:
+    if generated_video and not duration > 0:
+        raise ValueError("Generated title duration must be positive.")
+    if not generated_video and not 5 <= duration <= 10:
         raise ValueError("Title-card duration must be between 5 and 10 seconds.")
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.unlink(missing_ok=True)
+    width, height = frame_size
     normalize = (
-        "scale=1920:1080:force_original_aspect_ratio=decrease,"
-        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
     )
+    padding = f"tpad=stop_mode=clone:stop_duration={duration:.3f}," if generated_video else ""
     filter_graph = (
-        f"[0:v]{normalize},trim=duration={duration:.3f},setpts=PTS-STARTPTS[title];"
+        f"[0:v]{normalize},{padding}trim=duration={duration:.3f},setpts=PTS-STARTPTS[title];"
         f"[1:v]{normalize},setpts=PTS-STARTPTS[video];"
         "[title][video]concat=n=2:v=1:a=0[outv]"
     )
-    command = [
-        ffmpeg,
-        "-nostdin",
-        "-y",
-        "-loop",
-        "1",
-        "-framerate",
-        "30",
+    command = [ffmpeg, "-nostdin", "-y"]
+    if not generated_video:
+        command.extend(["-loop", "1", "-framerate", "30"])
+    command.extend([
         "-i",
         image_path,
         "-i",
@@ -551,7 +635,7 @@ def prepend_title_card(input_video, image_path, output_path, duration, cancel_ev
         filter_graph,
         "-map",
         "[outv]",
-    ]
+    ])
     if preserve_audio:
         delay_ms = round(duration * 1000)
         command.extend([

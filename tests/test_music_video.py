@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 from modules.music_video import (
     ProjectPaths,
     OperationCancelled,
@@ -31,22 +33,59 @@ from modules.music_video import (
 
 class MusicVideoTests(unittest.TestCase):
     def test_transcription_filters_non_vocal_audio_and_keeps_word_timestamps(self):
+        """Leave silent gaps alone after the initial filtered transcription."""
+        samples = np.zeros(4000, dtype=np.float32)
         word = SimpleNamespace(word=" Hello", start=37.7, end=38.0)
         model = Mock()
-        model.transcribe.return_value = ([SimpleNamespace(words=[word])], None)
+        model.feature_extractor.sampling_rate = 100
+        model.transcribe.return_value = ([SimpleNamespace(words=[word])], SimpleNamespace(language="en"))
         whisper = SimpleNamespace(WhisperModel=Mock(return_value=model))
+        decoder = SimpleNamespace(decode_audio=Mock(return_value=samples))
 
-        with patch.dict(sys.modules, {"faster_whisper": whisper}):
+        with patch.dict(sys.modules, {"faster_whisper": whisper, "faster_whisper.audio": decoder}):
             words = transcribe_words(Path("vocals.wav"))
 
         model.transcribe.assert_called_once_with(
-            "vocals.wav",
+            samples,
             word_timestamps=True,
             vad_filter=True,
             vad_parameters={"threshold": 0.25, "min_silence_duration_ms": 900},
             condition_on_previous_text=False,
         )
         self.assertEqual(words, [TimedWord(37.7, 38.0, "Hello")])
+
+    def test_transcription_replays_an_audible_gap_without_the_voice_filter(self):
+        """Recover a missed lyric line without moving words recognized in the first pass."""
+        samples = np.zeros(1200, dtype=np.float32)
+        samples[200:300] = 0.3
+        samples[450:650] = 0.2
+        samples[800:900] = 0.3
+        first_pass = [SimpleNamespace(word="First", start=2.0, end=3.0),
+                      SimpleNamespace(word="Last", start=8.0, end=9.0)]
+        second_pass = [SimpleNamespace(word="Recovered", start=4.6, end=5.1),
+                       SimpleNamespace(word="line", start=5.5, end=6.2),
+                       SimpleNamespace(word="outside", start=7.5, end=8.0)]
+        model = Mock()
+        model.feature_extractor.sampling_rate = 100
+        model.transcribe.side_effect = [
+            ([SimpleNamespace(words=first_pass)], SimpleNamespace(language="en")),
+            ([SimpleNamespace(words=second_pass)], None),
+        ]
+        whisper = SimpleNamespace(WhisperModel=Mock(return_value=model))
+        decoder = SimpleNamespace(decode_audio=Mock(return_value=samples))
+
+        with patch.dict(sys.modules, {"faster_whisper": whisper, "faster_whisper.audio": decoder}):
+            words = transcribe_words(Path("vocals.wav"))
+
+        options = model.transcribe.call_args.kwargs
+        self.assertFalse(options["vad_filter"])
+        self.assertEqual(options["language"], "en")
+        self.assertEqual(len(options["clip_timestamps"]), 2)
+        self.assertLess(options["clip_timestamps"][0], 4.6)
+        self.assertGreater(options["clip_timestamps"][1], 6.2)
+        cues = align_lyrics_to_words("First\nRecovered line\nLast", words)
+        self.assertEqual(cues, [SubtitleCue(2, 3, "First"), SubtitleCue(4.6, 6.2, "Recovered line"),
+                                SubtitleCue(8, 9, "Last")])
 
     def test_project_paths_create_expected_layout_and_clean_tmp(self):
         with tempfile.TemporaryDirectory() as directory:
