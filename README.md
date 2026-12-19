@@ -28,6 +28,9 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
 | Model Listing Helper | `list-models.py` | Print model metadata matching Wan 2.7 from the Venice models endpoint. |
 
+For Python integration, reusable module APIs and example code, see the
+[Programming User Manual](docs/Programming%20User%20Manual.md).
+
 ## Requirements
 
 - Python 3.10 or newer
@@ -58,7 +61,7 @@ The shared `requirements.txt` installs the Python dependencies for every applica
 
 ## Automated tests
 
-The [CI workflow](.github/workflows/ci.yml) runs the complete test suite on every push to `main`, using Python 3.10 on Ubuntu with FFmpeg and headless Qt. Results are available in the repository's [Actions tab](https://github.com/muman613/venice.ai-tools/actions).
+The [CI workflow](.github/workflows/ci.yml) runs the complete test suite when a pull request targeting `main` is opened, reopened, or updated with new commits. It uses Python 3.10 on Ubuntu with FFmpeg and headless Qt. Results are available on the pull request's Checks tab and in the repository's [Actions tab](https://github.com/muman613/venice.ai-tools/actions).
 
 After installing the dependencies in your virtual environment, run the same test suite locally from the repository root:
 
@@ -273,11 +276,13 @@ To reopen a saved project directly, pass its JSON file:
 python venice-ai-slideshow-project.py "/path/to/song.venice-slideshow-project.json"
 ```
 
+Choose **Settings → Theme → Light** or **Dark** to change the appearance. The application remembers your choice.
+
 1. Create a project, choose the WAV or MP3 soundtrack, and set your preferred seconds per slide. The editor builds a slide plan covering the song. Choose the aspect ratio, overall visual style, and Venice text-to-image and reference image models. **Refresh Venice Models** retrieves the currently available selections.
 2. On **Slides**, enter each scene's prompt, adjust its duration, and select recurring characters from the Video Project Builder's shared character library. Automatic mode uses the selected characters' reference images when available. You can also specify text-to-image, reference-to-image, or import a local still.
 3. Generate each slide individually to preview and refine the result, or select **Generate Missing Images** to fill the plan. Images are reused when their inputs are unchanged. The final slide automatically adjusts to cover the rest of the song.
 4. On **Lyrics & Subtitles**, import the lyrics file from Suno or paste the lyrics. Extract the vocal stem using Demucs, then generate timed subtitles with Whisper and review the editable SRT. You may also import a vocal stem or an existing SRT file.
-5. On **Title & Render**, optionally enable the static title card. Choose a local title image or generate a background from a prompt, enter the title caption, and select its alignment. Set the fade time for each still, output resolution, and subtitle burn-in. The title precedes the song and the final subtitle timings are shifted accordingly.
+5. On **Title & Render**, optionally enable the static title card. Choose a local title image or generate a background from a prompt, enter the title caption, and select its alignment. Choose the caption font from the installed system fonts and set its size. Set the fade time for each still, output resolution, and subtitle burn-in. The title precedes the song and the final subtitle timings are shifted accordingly.
 6. Select **Generate Missing Images & Render Video**. Venice generates missing stills and FFmpeg assembles the slideshow with the original soundtrack. **Open Rendered Video** opens the finished MP4.
 
 Projects retain their imported media, generated stills, settings and slide prompts. The final MP4 is stored in `video/output`, lyrics in `metadata/slideshow-lyrics.txt`, song-relative subtitles in `metadata/slideshow-song.srt`, and video-relative subtitles in `metadata/<project-name>-rendered.srt`.

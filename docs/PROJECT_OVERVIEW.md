@@ -1,0 +1,211 @@
+# Venice.ai Tools
+
+## From creative idea to finished media
+
+**Write stories. Compose songs. Create images. Direct videos. Bring them all together.**
+
+Venice.ai Tools is a collection of Python desktop applications that puts the
+creative capabilities of Venice AI and Suno to work in practical multimedia
+production workflows. It gives writers, musicians, visual artists, independent
+filmmakers, content creators, and prompt engineers a way to develop an idea,
+experiment with its creative direction, and carry it through to finished media.
+
+The suite handles much of the repetitive production work involved in requesting
+generations, organizing assets, coordinating audio and video, and producing
+usable files. Creators can devote more of their attention to the story, the
+performance, the imagery, and the final presentation.
+
+Each application can be used on its own, and its outputs can become the starting
+point for other tools in the collection. A song can become a music video, a
+story can become a narrated production, and a single image can become the
+opening frame of a cinematic sequence.
+
+## Turn a song idea into a complete music video
+
+Music is one of the most powerful examples of how the tools work together. An
+independent musician can develop an original song, explore different
+performances, create custom visuals, synchronize the lyrics, and render a video
+ready to review and share.
+
+1. **Develop the song.** The Suno Music Project can turn a creative brief into
+   editable lyrics and a coordinated musical style using a Venice text model.
+   Refine the words, mood, genre, instrumentation, and arrangement to suit the
+   intended performance, or supply lyrics and style of your own.
+2. **Find the right performance.** Generate two takes through Suno, listen to
+   them in the application, and retain the versions you like. MP3 and WAV
+   downloads, where available under the connected account, stay organized with
+   the project and its corresponding lyric files.
+3. **Establish the visual identity.** Generate illustrations, locations,
+   portraits, and title artwork with Venice. Save character descriptions and
+   reference images for recurring subjects, and refine the art through
+   successive prompt-driven edits.
+4. **Build the visual production.** Import the chosen soundtrack into the Video
+   Project Builder or Music Slideshow. Both can prepare a timeline that covers
+   the song, giving the creator a framework for introducing scenes, characters,
+   imagery, and visual changes as the music unfolds.
+5. **Synchronize and finish.** Import the lyrics, isolate the vocals with Demucs,
+   and use faster-whisper to help establish timing. Review the resulting
+   subtitle cues, design a title card, and render an MP4 with FFmpeg using the
+   original soundtrack and optional on-screen lyrics.
+
+![Suno Music Project showing an editable song draft, generation history and two downloaded takes](../images/suno-music-project/09-completed-project.png)
+
+*The Suno Music Project keeps songwriting, alternate performances, and file
+downloads together. Screenshot from the application's offline demonstration.*
+
+## Two ways to bring music to the screen
+
+### Cinematic music videos
+
+The **Video Project Builder** gives creators scene-by-scene control over a
+long-form visual production. Establish an overall visual style, write the action
+for each scene, and select recurring characters from a shared library.
+Text-to-video, image-to-video, and reference-to-video models open up different
+approaches to visual storytelling.
+
+In image-to-video mode, the final frame of one scene becomes the starting frame
+of the next, helping build continuity across a longer sequence. Compatible
+reference-to-video models can use character images alongside descriptions to
+guide their appearance. Individual scene files are retained so valid footage can
+be reused when revisiting a production.
+
+This workflow is ideal for ambitious music videos, cinematic trailers, and
+narrative sequences that benefit from movement and carefully directed scenes.
+
+### Illustrated music videos and lyric videos
+
+The **Music Slideshow** offers a resource-efficient way to produce a compelling
+visual companion for a song. Generate a series of illustrations or photographs,
+use character references for a coherent cast, or import existing artwork. Each
+slide has its own prompt and duration, and the application adjusts the final
+slide to complete the soundtrack.
+
+Adjustable fades, title cards, and synchronized lyrics turn the image sequence
+into a finished video. By using still imagery and local assembly, this workflow
+can reduce generation costs and makes visual storytelling accessible even for
+projects where generating every second as motion video would be expensive. A
+slideshow made entirely from existing images can render locally without Venice
+generation requests.
+
+This makes it especially attractive for lyric videos, illustrated ballads,
+concept albums, acoustic performances, and frequent music releases.
+
+## A creative toolkit for every stage of production
+
+### Develop stories and narratives
+
+The **Story Writer** provides a dedicated environment for long-form writing with
+Venice chat models. Choose a model, define reusable genre instructions, and
+develop material through a continuing conversation. Manuscripts, scripts,
+treatments, narration, and visual concepts can all begin here.
+
+Export writing in TXT, Markdown, or HTML, save an entire session for reference,
+or turn the latest response into an MP3 narration. This is particularly useful
+for creators who want to work in both written and spoken formats.
+
+### Build and refine a visual library
+
+The **Image Generator** makes it easy to explore creative directions through
+multiple image variations, different models, aspect ratios, styles, and seeds.
+Save complete prompt configurations and generation logs to capture the settings
+behind successful results. Use the images for character references, storyboards,
+cover art, backgrounds, title cards, or opening frames.
+
+The **Image Editor** extends that process with natural-language revisions. View
+each edit alongside the original or previous result, step back through the
+history, and explore alternative directions from an earlier revision. This is a
+particularly valuable way to fine-tune an image's mood, lighting, composition,
+and details before committing it to a larger production.
+
+![Image Editor comparing an original photograph against a warmer revision](../images/image-editor/04-first-edit.png)
+
+*The Image Editor provides visual comparison and a revision history for the
+selected image. Screenshot from the application's offline demonstration.*
+
+### Give images motion
+
+The standalone **Video Generator** turns a single overall creative prompt into
+a longer sequence of generated clips. It can start from an image or work from
+text alone, using model-supported clip durations to plan the requested output.
+The application coordinates segment prompts, generation, media validation, and
+assembly into one MP4.
+
+It is well suited to concept films, short promos, atmospheric footage, and quick
+experiments with video models. A Classic Video Generator also provides a
+dedicated, fixed one-minute image-to-video workflow using four Wan 2.7 clips.
+
+### Give written content a voice
+
+The **Text-to-Speech** application turns plain text, Markdown, and HTML documents
+into spoken audio. Choose from supported voice models, queue multiple files,
+review text extracted from HTML, and play completed MP3s in the application.
+Long documents are automatically divided into manageable requests and
+reassembled into one audio file per document.
+
+Use it to create narrated stories, audio articles, spoken educational material,
+or voice tracks for illustrated videos. A written piece from the Story Writer
+can also be narrated directly or passed into the dedicated speech workflow for
+batch processing.
+
+## Built for creative iteration and practical production
+
+The value of Venice.ai Tools extends beyond the number of generation features.
+The applications are designed to help creators manage the work that takes place
+between the first prompt and the final export.
+
+- **More creative control.** Choose models, composition, framing, genres,
+  characters, musical styles, and other supported settings. Preview individual
+  results, compare variations, and improve them before committing to a full
+  production.
+- **Better visibility into spending.** Supported tools retrieve live model
+  information and pricing, display available cost estimates before generation,
+  and quote pending video scenes. This helps creators consider their budget
+  while experimenting with different models and approaches.
+- **Less repeated generation work.** The video builder checks existing scene
+  footage for reuse, and the slideshow reuses generated images when their inputs
+  remain the same. Suno Music Projects retain song requests and support resuming
+  interrupted generation and download operations. Keeping completed work
+  available can save time and avoid unnecessary generation charges.
+- **Projects you can return to.** Music, video, and slideshow project documents
+  record creative settings and track their files. Organized project directories
+  make it easier to revisit a production, archive it, or bring its assets into
+  another application.
+- **Media you can take anywhere.** Export common formats including PNG, JPEG,
+  WebP, MP3, WAV, MP4, Markdown, and SRT. Generated assets can be used with
+  conventional image, audio, and video editing software as well.
+- **A foundation for developers.** The repository contains readable Python
+  implementations of Venice API integration, Suno's authenticated MCP service,
+  live model discovery, background processing, cost estimation, and local
+  media assembly. Command-line image editing and a model-metadata helper also
+  provide useful starting points for custom scripts and integrations.
+
+## What could you create?
+
+| If you are making… | A useful workflow |
+| --- | --- |
+| An original song release | Draft lyrics and style, audition Suno takes, create cover artwork, and produce a captioned music video. |
+| A fictional or illustrated story | Develop the narrative, generate recurring characters and settings, produce narration, and assemble an illustrated video. |
+| A trailer or promotional clip | Develop the concept and visual style, generate key frames, and produce a multi-segment video. |
+| An audio edition of written content | Queue articles or chapters for speech generation and export individual MP3s. |
+| A library of reusable visual assets | Experiment with image models, save successful prompts, refine selected images, and reuse character references across productions. |
+
+## Start creating
+
+Venice.ai Tools is available on GitHub. The repository includes the Python
+applications, shared dependencies, illustrated user manuals, and installation
+instructions. Run the tools on a computer with a supported graphical desktop,
+Python 3.10 or newer, and the required dependencies. Video rendering also uses
+FFmpeg. Online generation requires the appropriate Venice API access or Suno
+account authorization, and service credits, available models, and download
+options depend on the connected services.
+
+Explore the applications, choose the workflow that fits your next idea, and
+build a collection of creative assets you can keep developing with each new
+project.
+
+**[Explore Venice.ai Tools on GitHub](https://github.com/muman613/venice.ai-tools)**
+
+[Installation and tool guide](../README.md) ·
+[Suno Music Project manual](suno-ai-music-project-user-manual.md) ·
+[Video Project Builder manual](venice-ai-video-project-user-manual.md) ·
+[Image Editor manual](venice-ai-image-edit-user-manual.md)
