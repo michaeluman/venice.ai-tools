@@ -46,12 +46,19 @@ class SlideshowProjectTests(unittest.TestCase):
         project.slides[0].duration_seconds = 3
         project.slides[0].prompt = "An opening image"
         project.slides[0].image_path = project.import_asset(self.source, project.paths.images)
-        project.settings.update(lyrics_text="First line\nSecond line", audio_seconds=10.3)
+        project.settings.update(lyrics_text="First line\nSecond line", audio_seconds=10.3,
+                                transition="wipeleft", fade_seconds=0.8)
         project.save()
         loaded = SlideshowProject.load(project.file)
         self.assertEqual(project.payload(), loaded.payload())
         self.assertEqual(loaded.resolve(loaded.slides[0].image_path).read_bytes(), self.source.read_bytes())
         self.assertEqual((project.paths.metadata / "slideshow-lyrics.txt").read_text(), "First line\nSecond line\n")
+        legacy = json.loads(project.file.read_text(encoding="utf-8"))
+        legacy["settings"].pop("transition")
+        project.file.write_text(json.dumps(legacy), encoding="utf-8")
+        loaded = SlideshowProject.load(project.file)
+        self.assertEqual(loaded.settings["transition"], "fade_in_out")
+        self.assertEqual(loaded.settings["fade_seconds"], 0.8)
         with self.assertRaises(FileExistsError):
             SlideshowProject.create(self.root, "Song Test")
 
@@ -156,6 +163,56 @@ class SlideshowProjectTests(unittest.TestCase):
         self.assertAlmostEqual(srt[0].start, 0.5)
         self.assertAlmostEqual(srt[0].end, 1.2)
         self.assertAlmostEqual(parse_srt(project.settings["srt_text"])[0].start, 0.1)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+    def test_transitions_keep_slide_boundaries_and_original_soundtrack(self):
+        """Inspect actual blended and cut frames, including a very short closing slide."""
+        project = self.project
+        audio = project.paths.audio / "song.wav"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=1.233333", str(audio)], check=True)
+        blue = self.root / "blue.png"
+        green = self.root / "green.png"
+        Image.new("RGB", (128, 128), "blue").save(blue)
+        Image.new("RGB", (256, 256), "lime").save(green)
+        project.slides = [Slide(0.6), Slide(0.6), Slide(1 / 30)]
+        project.settings.update(audio_path=project.import_asset(audio, project.paths.audio),
+                                aspect_ratio="1:1", title_seconds=0.4, title_caption="Song",
+                                fade_seconds=0.3, srt_text="1\n00:00:00,100 --> 00:00:00,800\nHello\n")
+        for effect, duration in (("fade", 0.3), ("wipeleft", 0.3), ("fade", 0), ("cut", 0.3)):
+            with self.subTest(effect=effect, duration=duration):
+                project.settings.update(transition=effect, fade_seconds=duration)
+                with patch("modules.slideshow_project.frame_size", return_value=(128, 128)):
+                    output = render_slideshow(project, [self.source, blue, green], green, self.cancel, lambda _: None)
+                result = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
+                                         "-of", "json", str(output)], check=True, capture_output=True, text=True)
+                media = json.loads(result.stdout)
+                self.assertAlmostEqual(float(media["format"]["duration"]), 1.633333, delta=0.04)
+                self.assertEqual({stream["codec_type"] for stream in media["streams"]}, {"audio", "video"})
+                raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(output), "-vf", "scale=8:8",
+                                               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+                frame_bytes = 8 * 8 * 3
+                self.assertEqual(len(raw), 49 * frame_bytes)
+
+                def frame(index):
+                    return Image.frombytes("RGB", (8, 8), raw[index * frame_bytes:(index + 1) * frame_bytes])
+
+                self.assertGreater(frame(12).getpixel((4, 4))[0], 220)  # first song frame is red
+                self.assertGreater(frame(30).getpixel((4, 4))[2], 220)  # second slide starts on time
+                self.assertGreater(frame(48).getpixel((4, 4))[1], 220)  # one-frame final slide
+                left, right = (frame(26).getpixel((x, 4)) for x in (1, 6))
+                if effect == "fade" and duration:
+                    self.assertGreater(min(left[0], left[2]), 70)
+                    self.assertGreater(min(right[0], right[2]), 70)
+                elif effect == "wipeleft" and duration:
+                    self.assertGreater(max(left[0], right[0]), 220)
+                    self.assertGreater(max(left[2], right[2]), 220)
+                else:
+                    self.assertGreater(min(left[0], right[0]), 220)
+                    self.assertLess(max(left[2], right[2]), 30)
+                cue = parse_srt((project.paths.metadata / f"{project.slug}-rendered.srt").read_text())[0]
+                self.assertAlmostEqual(cue.start, 0.5)
+                self.assertAlmostEqual(cue.end, 1.2)
 
 
 if __name__ == "__main__":

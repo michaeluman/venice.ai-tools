@@ -24,7 +24,7 @@ from modules.music_video import OperationCancelled, TITLE_CAPTION_POSITIONS, par
 from modules.project_wizard import read_lyrics_file
 from modules.qt_theme import theme_palette
 from modules.slideshow_project import (
-    ASPECT_RATIOS, DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, FPS, PROJECT_SUFFIX,
+    ASPECT_RATIOS, DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, FPS, PROJECT_SUFFIX, TRANSITIONS,
     Slide, SlideshowProject, TextImageModel, fetch_image_models, generate_still,
     frame_size, image_plan, plan_slides, prepare_music, render_slideshow, timeline_frames,
     title_plan, usable_image, validate_still_request,
@@ -387,8 +387,14 @@ class SlideshowWindow(QMainWindow):
         self.title_preview.status_changed.connect(self.title_preview_status.setText)
         preview_layout.addWidget(self.title_preview_status)
         options = QFormLayout()
+        self.transition = combo([(label, value) for value, label in TRANSITIONS.items()])
+        options.addRow("Transition effect", self.transition)
         self.fade = spin(0, 30)
-        options.addRow("Fade in / fade out per still", self.fade)
+        self.fade.setToolTip("Fade in / fade out uses this time at each end of a still. Other effects blend into "
+                             "the next still before its scheduled start, including after the title. "
+                             "Short stills automatically reduce the duration.")
+        options.addRow("Transition duration", self.fade)
+        self.transition.currentIndexChanged.connect(lambda: self.fade.setEnabled(self.transition.currentData() != "cut"))
         self.video_resolution = combo([(value, value) for value in ("1080p", "720p")])
         options.addRow("Video resolution", self.video_resolution)
         self.burn_subtitles = QCheckBox("Burn timed lyrics into the video")
@@ -461,7 +467,8 @@ class SlideshowWindow(QMainWindow):
         for widget, key in ((self.text_model, "text_model"), (self.ref_model, "reference_model"),
                             (self.aspect, "aspect_ratio"), (self.sizing, "image_sizing"),
                             (self.image_resolution, "image_resolution"), (self.whisper_model, "whisper_model"),
-                            (self.title_alignment, "title_alignment"), (self.video_resolution, "video_resolution")):
+                            (self.title_alignment, "title_alignment"), (self.video_resolution, "video_resolution"),
+                            (self.transition, "transition")):
             choose(widget, settings[key])
         self.lyrics.setPlainText(settings["lyrics_text"])
         self.srt.setPlainText(settings["srt_text"])
@@ -496,7 +503,8 @@ class SlideshowWindow(QMainWindow):
         for widget, key in ((self.text_model, "text_model"), (self.ref_model, "reference_model"),
                             (self.aspect, "aspect_ratio"), (self.sizing, "image_sizing"),
                             (self.image_resolution, "image_resolution"), (self.whisper_model, "whisper_model"),
-                            (self.title_alignment, "title_alignment"), (self.video_resolution, "video_resolution")):
+                            (self.title_alignment, "title_alignment"), (self.video_resolution, "video_resolution"),
+                            (self.transition, "transition")):
             settings[key] = widget.currentData()
         for widget, key in ((self.overall_style, "overall_style"), (self.lyrics, "lyrics_text"),
                             (self.srt, "srt_text"), (self.title_prompt, "title_prompt"), (self.title_caption, "title_caption")):
