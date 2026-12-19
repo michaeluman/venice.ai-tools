@@ -61,7 +61,7 @@ The shared `requirements.txt` installs the Python dependencies for every applica
 
 ## Automated tests
 
-The [CI workflow](.github/workflows/ci.yml) runs the complete test suite on every push to `main`, using Python 3.10 on Ubuntu with FFmpeg and headless Qt. Results are available in the repository's [Actions tab](https://github.com/muman613/venice.ai-tools/actions).
+The [CI workflow](.github/workflows/ci.yml) runs the complete test suite when a pull request targeting `main` is opened, reopened, or updated with new commits. It uses Python 3.10 on Ubuntu with FFmpeg and headless Qt. Results are available on the pull request's Checks tab and in the repository's [Actions tab](https://github.com/muman613/venice.ai-tools/actions).
 
 After installing the dependencies in your virtual environment, run the same test suite locally from the repository root:
 
