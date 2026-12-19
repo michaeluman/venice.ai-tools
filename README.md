@@ -56,6 +56,16 @@ pip install -r requirements.txt
 
 The shared `requirements.txt` installs the Python dependencies for every application, including Suno's MCP client, Demucs for vocal isolation, and faster-whisper for transcription.
 
+## Automated tests
+
+The [CI workflow](.github/workflows/ci.yml) runs the complete test suite on every push to `main`, using Python 3.10 on Ubuntu with FFmpeg and headless Qt. Results are available in the repository's [Actions tab](https://github.com/muman613/venice.ai-tools/actions).
+
+After installing the dependencies in your virtual environment, run the same test suite locally from the repository root:
+
+```bash
+QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
+```
+
 ## API key configuration
 
 Export the API key before starting a tool:
