@@ -11,9 +11,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSettings, QThread, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QImageReader, QPixmap
+from PySide6.QtGui import QActionGroup, QDesktopServices, QFont, QImageReader, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
     QSplitter, QTabWidget, QVBoxLayout, QWidget,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from modules.image_edit import EditImage, EditModel
 from modules.music_video import OperationCancelled, TITLE_CAPTION_POSITIONS, parse_srt, validate_cues
 from modules.project_wizard import read_lyrics_file
+from modules.qt_theme import theme_palette
 from modules.slideshow_project import (
     ASPECT_RATIOS, DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, FPS, PROJECT_SUFFIX,
     Slide, SlideshowProject, TextImageModel, fetch_image_models, generate_still,
@@ -174,6 +175,7 @@ class SlideshowWindow(QMainWindow):
         self.characters = []
         self.updating = False
         self._build_ui()
+        self.set_theme(self.preferences.value("appearance/theme", "light", type=str))
         self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
         self.preview_timer.setInterval(300)
@@ -185,7 +187,7 @@ class SlideshowWindow(QMainWindow):
             widget.currentIndexChanged.connect(self._schedule_preview)
         self.character_list.itemChanged.connect(self._schedule_preview)
         self.title_enabled.toggled.connect(self._schedule_preview)
-        self.font.textChanged.connect(self._schedule_preview)
+        self.font.currentFontChanged.connect(self._schedule_preview)
         self.font_size.valueChanged.connect(self._schedule_preview)
         self._enable_project(False)
         if project_path:
@@ -228,6 +230,27 @@ class SlideshowWindow(QMainWindow):
         menu.addAction("Quit", self.close, "Ctrl+Q")
         settings_menu = self.menuBar().addMenu("Settings")
         self.key_action = settings_menu.addAction("Venice API Key…", self._change_key)
+        theme_menu = settings_menu.addMenu("Theme")
+        theme_group = QActionGroup(self)
+        theme_group.setExclusive(True)
+        self.theme_actions = {}
+        for theme in ("light", "dark"):
+            action = theme_menu.addAction(theme.title())
+            action.setCheckable(True)
+            theme_group.addAction(action)
+            action.triggered.connect(lambda _checked, value=theme: self.set_theme(value))
+            self.theme_actions[theme] = action
+
+    def set_theme(self, theme):
+        """Apply and remember the selected application theme."""
+        if theme not in self.theme_actions:
+            theme = "light"
+        app = QApplication.instance()
+        app.setStyle("Fusion")
+        app.setPalette(theme_palette(theme))
+        self.theme_actions[theme].setChecked(True)
+        self.preferences.setValue("appearance/theme", theme)
+        self.preferences.sync()
 
     def _project_page(self):
         form = QFormLayout()
@@ -349,7 +372,7 @@ class SlideshowWindow(QMainWindow):
         form.addRow("Title caption placement", self.title_alignment)
         self.title_duration = spin(0.1, 120)
         form.addRow("Title duration (before music)", self.title_duration)
-        self.font = QLineEdit()
+        self.font = QFontComboBox()
         self.font_size = spin(8, 100, 0, "")
         form.addRow("Caption font and size", row(self.font, self.font_size))
         left = QWidget()
@@ -450,7 +473,10 @@ class SlideshowWindow(QMainWindow):
         self.title_duration.setValue(settings["title_seconds"])
         self.fade.setValue(settings["fade_seconds"])
         self.burn_subtitles.setChecked(settings["burn_subtitles"])
-        self.font.setText(settings["font_name"])
+        saved_font = settings["font_name"] or "DejaVu Sans"
+        self.font.setCurrentFont(QFont(saved_font))
+        if self.font.currentFont().family() != saved_font:
+            self.font.setEditText(saved_font)
         self.font_size.setValue(settings["font_size"])
         try:
             self.characters = load_characters()
@@ -477,7 +503,7 @@ class SlideshowWindow(QMainWindow):
             settings[key] = widget.toPlainText()
         settings.update(seconds_per_slide=self.interval.value(), title_enabled=self.title_enabled.isChecked(),
                         title_seconds=self.title_duration.value(), fade_seconds=self.fade.value(),
-                        burn_subtitles=self.burn_subtitles.isChecked(), font_name=self.font.text().strip() or "DejaVu Sans",
+                        burn_subtitles=self.burn_subtitles.isChecked(), font_name=self.font.currentFont().family().strip() or "DejaVu Sans",
                         font_size=int(self.font_size.value()))
 
     def _save(self):
