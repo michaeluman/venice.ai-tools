@@ -145,6 +145,34 @@ class ProjectWizardTests(unittest.TestCase):
             reopened.close()
             window.close()
 
+    def test_startup_opens_supplied_project_file(self):
+        """Open a supplied project path directly without the startup or file chooser dialogs."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = self.project["ProjectPaths"](root / "Direct Open").create()
+            file = paths.root / "Direct-Open.venice-video-project.json"
+            file.write_text(json.dumps({
+                "version": 2, "project_name": "Direct Open", "output_directory": str(paths.root),
+                "overall_style": "Saved style", "scenes": [{"number": 1, "duration_seconds": 10, "prompt": "A scene"}],
+                "music_video": {"title_source": "none"},
+            }), encoding="utf-8")
+            settings = QSettings(str(root / "settings.ini"), QSettings.IniFormat)
+            window_class = self.project["ProjectWindow"]
+            with patch.dict(window_class.__init__.__globals__, {
+                "QSettings": lambda *_: settings, "load_characters": list,
+            }):
+                window = window_class()
+            window.api_key = ""
+            with patch.object(QFileDialog, "getOpenFileName") as chooser, patch.object(
+                QMessageBox, "exec", side_effect=AssertionError("Unexpected startup dialog"),
+            ):
+                window.startup_project(file)
+            chooser.assert_not_called()
+            self.assertEqual(window.current_project_file, file)
+            self.assertEqual(window.project_name_edit.text(), "Direct Open")
+            self.assertEqual(window.scenes[0].prompt, "A scene")
+            window.close()
+
     def test_soundtrack_play_button_uses_current_file_and_stops(self):
         """Play the selected WAV or MP3 and reset the button when playback stops."""
         with tempfile.TemporaryDirectory() as directory:

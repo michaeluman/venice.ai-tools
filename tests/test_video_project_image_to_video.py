@@ -2,6 +2,7 @@
 
 import base64
 import importlib.util
+import json
 import shutil
 import subprocess
 import tempfile
@@ -38,7 +39,10 @@ class ImageToVideoProjectTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("prompt_limit_project_app", script)
         project = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(project)
-        model = project.video.VideoModelOption("longcat-distilled-image-to-video", "LongCat", durations=("5s",))
+        for model_id in ("longcat-image-to-video", "longcat-distilled-image-to-video",
+                         "longcat-text-to-video", "longcat-distilled-text-to-video"):
+            self.assertEqual(project.project_prompt_limit(project.video.VideoModelOption(model_id, "LongCat")), 2500)
+        model = project.video.VideoModelOption("longcat-image-to-video", "LongCat", durations=("5s",))
         scene = project.Scene(1, 5, "a" * 899)
         style = "s" * 1334
         description = project.project_scene_prompt(style, scene, [], model.model_id, "image")
@@ -63,6 +67,43 @@ class ImageToVideoProjectTests(unittest.TestCase):
                 worker.validate_pending_scenes([scene], {scene.number: "x" * 2501})
             model.constraints["prompt_character_limit"] = 3500
             self.assertEqual(worker.video_prompt_for_segment(segment), original)
+
+    def test_queue_retries_explicit_prompt_length_rejection(self):
+        """Learn a stricter server limit even when the selected model omits it from its metadata."""
+        script = Path(__file__).resolve().parents[1] / "venice-ai-video-project.py"
+        spec = importlib.util.spec_from_file_location("prompt_limit_retry", script)
+        project = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(project)
+        model = project.video.VideoModelOption("other-image-to-video", "Other Model", durations=("5s",))
+        description = "a" * 2420
+        scene = project.Scene(1, 5, "Scene")
+        with tempfile.TemporaryDirectory() as directory:
+            paths = project.ProjectPaths(Path(directory))
+            worker = project.ProjectGenerationWorker(
+                "unused", [scene], [], "Style", paths, "Test", "", True, model, "image", "720p", None,
+                starting_image=str(paths.images / "opening.png"),
+            )
+            self.addCleanup(worker.session.close)
+            segment = project.video.Segment(1, 5, description)
+            error = project.video.VeniceAPIError(400, project.video.VIDEO_QUEUE_URL, json.dumps({
+                "issues": [{"code": "too_big", "maximum": 2500, "inclusive": True, "path": ["prompt"]}],
+            }))
+            with patch.object(project.video.VeniceVideoWorker, "queue_video_segment", side_effect=[error, None]) as queue:
+                worker.generate_video_segment(segment, paths.scenes / "scene.mp4", source_data_url="data:image/png;base64,test")
+            self.assertEqual(queue.call_count, 2)
+            first, second = (call.args[2]["prompt"] for call in queue.call_args_list)
+            self.assertGreater(len(first), 2500)
+            self.assertLessEqual(len(second), 2500)
+            self.assertIn(description, second)
+            self.assertEqual(project.project_prompt_limit(worker.video_option), 2500)
+            self.assertIsNone(project.project_prompt_limit(model))
+
+            # A rejection from retrieval may follow a billed submission, so it must never requeue.
+            retrieval_error = project.video.VeniceAPIError(400, project.video.VIDEO_RETRIEVE_URL, error.body)
+            with patch.object(project.video.VeniceVideoWorker, "queue_video_segment", side_effect=retrieval_error) as queue:
+                with self.assertRaises(project.video.VeniceAPIError):
+                    worker.generate_video_segment(segment, paths.scenes / "scene.mp4")
+            self.assertEqual(queue.call_count, 1)
 
     def _verify_resume(self, supply_starting_image, overlong=False):
         script = Path(__file__).resolve().parents[1] / "venice-ai-video-project.py"

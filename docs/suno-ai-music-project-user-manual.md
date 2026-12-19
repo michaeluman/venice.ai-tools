@@ -31,12 +31,12 @@ To use Venice for songwriting, you also need a Venice API key and available
 inference credits.
 
 From the repository root, create a virtual environment and install the
-standalone music application's dependencies.
+suite's shared Python dependencies.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements-suno.txt
+pip install -r requirements.txt
 python suno-ai-music-project.py
 ```
 
@@ -62,6 +62,9 @@ Venice and Suno have separate authentication and billing systems.
 | Suno | OAuth login with your Suno account | Music model discovery, song creation and audio downloads |
 
 ### Suno account authorization
+
+See the [Suno OAuth setup guide](suno-oauth-setup.md) for detailed desktop and
+remote authorization, credential storage, and connection troubleshooting.
 
 1. Open **Settings → Suno Authorization Browser…** to choose the desired Chrome
    profile, or use the system default browser. The profile choice is remembered

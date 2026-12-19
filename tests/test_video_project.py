@@ -159,11 +159,88 @@ class VideoProjectTests(unittest.TestCase):
             project_slug("!!!")
 
     def test_character_round_trip(self):
+        """Preserve characters whose previous reference images are unavailable."""
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "characters.json"
-            characters = [Character("Mara", "Red coat", "/images/mara.png")]
+            root = Path(directory)
+            path = root / "characters.json"
+            characters = [Character("Mara", "Red coat", str(root / "missing.png"))]
             save_characters(characters, path)
             self.assertEqual(load_characters(path), characters)
+
+    def test_character_images_are_copied_into_portable_library(self):
+        """Keep independent references even when source filenames match."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first" / "portrait.png"
+            second = root / "second" / "portrait.png"
+            first.parent.mkdir()
+            second.parent.mkdir()
+            first.write_bytes(b"first character")
+            second.write_bytes(b"second character")
+            path = root / "library" / "characters.json"
+            characters = [Character("Mara", "Red coat", str(first)),
+                          Character("Silas", "Blue coat", str(second)),
+                          Character("Ada")]
+
+            saved = save_characters(characters, path)
+            images = path.parent / "images"
+            records = json.loads(path.read_text())
+            self.assertEqual([record["image_path"] for record in records],
+                             ["images/portrait.png", "images/portrait-2.png", ""])
+            self.assertEqual(Path(saved[0].image_path).read_bytes(), first.read_bytes())
+            self.assertEqual(Path(saved[1].image_path).read_bytes(), second.read_bytes())
+            self.assertEqual(load_characters(path), saved)
+            save_characters(characters, path)
+            self.assertEqual(len(list(images.iterdir())), 2)
+
+            first.unlink()
+            second.unlink()
+            moved = path.parent.rename(root / "moved-library")
+            loaded = load_characters(moved / path.name)
+            self.assertEqual(Path(loaded[0].image_path).parent, moved / "images")
+            self.assertEqual(Path(loaded[0].image_path).read_bytes(), b"first character")
+            self.assertEqual(Path(loaded[1].image_path).read_bytes(), b"second character")
+            self.assertEqual(loaded[2], Character("Ada"))
+
+    def test_character_library_imports_legacy_reference_images(self):
+        """Migrate existing absolute image references and preserve missing ones."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "mara.png"
+            source.write_bytes(b"legacy portrait")
+            missing = root / "missing.png"
+            path = root / "library" / "characters.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps([
+                {"name": "Mara", "description": "Red coat", "image_path": str(source)},
+                {"name": "Silas", "image_path": str(missing)},
+            ]))
+
+            loaded = load_characters(path)
+            records = json.loads(path.read_text())
+            self.assertEqual(records[0]["image_path"], "images/mara.png")
+            self.assertEqual(records[1]["image_path"], str(missing))
+            copied = path.parent / records[0]["image_path"]
+            self.assertEqual(Path(loaded[0].image_path), copied)
+            self.assertEqual(copied.read_bytes(), source.read_bytes())
+            self.assertEqual(load_characters(path), loaded)
+
+    def test_character_image_import_failure_preserves_saved_library(self):
+        """A failed copy leaves the previously saved characters available for retry."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "mara.png"
+            source.write_bytes(b"portrait")
+            path = root / "library" / "characters.json"
+            original = [Character("Ada")]
+            save_characters(original, path)
+
+            updated = [*original, Character("Mara", image_path=str(source))]
+            with patch("modules.video_project._copy_new_file", side_effect=OSError("copy failed")):
+                with self.assertRaisesRegex(OSError, "copy failed"):
+                    save_characters(updated, path)
+            self.assertEqual(load_characters(path), original)
+            self.assertEqual(save_characters(updated, path), load_characters(path))
 
     def test_scene_prompt_contains_style_and_reference_tag(self):
         prompt = build_scene_prompt(

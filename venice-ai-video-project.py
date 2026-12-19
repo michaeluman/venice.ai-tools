@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import importlib.util
@@ -15,7 +16,7 @@ import sys
 import threading
 from collections import Counter
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from fractions import Fraction
 from functools import partial
 from pathlib import Path
@@ -23,7 +24,7 @@ from tempfile import TemporaryDirectory
 
 import requests
 from PySide6.QtCore import QObject, QProcess, QSettings, QSignalBlocker, Qt, QThread, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QAction, QDesktopServices, QImageReader, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QDesktopServices, QImageReader, QKeySequence
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -46,7 +47,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStyle,
@@ -76,12 +76,11 @@ from modules.music_video import (
     prepend_title_card,
     resolve_project_path,
     stored_project_path,
-    subtitle_filter,
     title_caption_alignment,
-    title_frame_filter,
     transcribe_words,
     validate_cues,
 )
+from modules.title_preview import StillTitlePreview
 from modules.project_wizard import (
     LYRICS_FILE_FILTER, MODEL_KIND_LABELS, NewProjectWizard, OrganizeProjectDialog, RendererOptions, TitleVideoOptions,
     read_lyrics_file,
@@ -170,8 +169,8 @@ def project_prompt_limit(option):
     limit = option.constraints.get("prompt_character_limit") or option.constraints.get("promptCharacterLimit")
     if isinstance(limit, int) and limit > 0:
         return limit
-    if option.model_id == "longcat-distilled-image-to-video":
-        # This model currently omits the limit from its catalog entry.
+    if option.model_id.startswith("longcat-"):
+        # The LongCat family currently omits the limit from its catalog entries.
         return 2500
     return None
 
@@ -188,6 +187,24 @@ def validate_project_video_prompt(option, prompt, label):
     if limit is not None and length > limit:
         raise ValueError(f"{label}: the combined prompt is {length:,} characters; {option.model_id} allows "
                          f"{limit:,}. Shorten the overall style, scene prompt, or character descriptions.")
+
+
+def rejected_video_prompt_limit(error):
+    """Read a prompt length limit from an explicit Venice queue validation rejection."""
+    if error.status_code != 400 or error.url != video.VIDEO_QUEUE_URL:
+        return None
+    try:
+        data = json.loads(error.body)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
+        return None
+    for issue in data["issues"]:
+        if isinstance(issue, dict) and issue.get("path") == ["prompt"] and issue.get("code") == "too_big":
+            maximum = issue.get("maximum")
+            if isinstance(maximum, int) and maximum > 0:
+                return maximum if issue.get("inclusive", True) else maximum - 1
+    return None
 
 
 def starting_image_data_url(path):
@@ -283,140 +300,6 @@ class TitleAsset:
         if self.request:
             return usable_project_image(self.path)
         return self.path.is_file()
-
-
-class StillTitlePreview(QLabel):
-    """Show a still title and its caption using a locally rendered FFmpeg frame."""
-
-    status_changed = Signal(str)
-
-    def __init__(self):
-        super().__init__()
-        self.source = QPixmap()
-        self.captioned = QPixmap()
-        self.path = None
-        self.source_revision = 0
-        self.caption_request = None
-        self.active_request = None
-        self.preview_directory = None
-        self.caption_timer = QTimer(self)
-        self.caption_timer.setSingleShot(True)
-        self.caption_timer.setInterval(180)
-        self.caption_timer.timeout.connect(self._render_caption)
-        self.caption_process = QProcess(self)
-        self.caption_process.finished.connect(self._caption_finished)
-        self.caption_process.errorOccurred.connect(self._caption_process_error)
-        self.placeholder = "Select or generate a still title image."
-        self.setAlignment(Qt.AlignCenter)
-        self.setWordWrap(True)
-        self.setMinimumSize(200, 150)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.setStyleSheet("background: #151618; color: #b8bcc4; border: 1px solid #4b4f58; border-radius: 4px;")
-        self.update_preview()
-
-    def set_path(self, path):
-        """Read the current still image, or show a placeholder if it is unavailable."""
-        self.source = QPixmap()
-        self.path = None
-        self.source_revision += 1
-        self.set_caption("", "", 22, DEFAULT_TITLE_ALIGNMENT, (1280, 720))
-        self.placeholder = "Select or generate a still title image."
-        if path:
-            reader = QImageReader(str(path))
-            reader.setAutoTransform(True)
-            self.source = QPixmap.fromImage(reader.read())
-            if self.source.isNull():
-                self.placeholder = "The still title image could not be loaded."
-            else:
-                self.path = path
-        self.update_preview()
-
-    def set_caption(self, text, font, size, alignment, frame_size):
-        """Debounce caption changes and render the latest preview in the background."""
-        caption = normalize_caption_text(text)
-        request = (self.path, caption, font, size, alignment, frame_size, self.source_revision) if self.path and caption else None
-        if request == self.caption_request:
-            return
-        self.caption_request = request
-        self.captioned = QPixmap()
-        self.caption_timer.stop()
-        self.setToolTip("")
-        self.update_preview()
-        self.status_changed.emit("Updating caption preview…" if request else "")
-        if request:
-            self.caption_timer.start()
-
-    def _render_caption(self):
-        if not self.caption_request or self.caption_process.state() != QProcess.NotRunning:
-            return
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            self.status_changed.emit("FFmpeg is required for the caption preview.")
-            return
-        path, caption, font, size, alignment, frame_size, _revision = self.caption_request
-        try:
-            self.preview_directory = TemporaryDirectory(prefix="venice-title-preview-")
-            srt = Path(self.preview_directory.name) / "title.srt"
-            srt.write_text(format_srt([SubtitleCue(0, 1, caption)]), encoding="utf-8")
-        except (OSError, ValueError) as exc:
-            self._cleanup_preview_directory()
-            self.status_changed.emit(f"Could not prepare caption preview: {exc}")
-            return
-        filters = f"{title_frame_filter(frame_size)},{subtitle_filter(srt, font, size, alignment)}"
-        self.active_request = self.caption_request
-        self.caption_process.start(ffmpeg, [
-            "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(path),
-            "-vf", filters, "-frames:v", "1", "-c:v", "png", "-threads", "1", "-f", "image2pipe", "pipe:1",
-        ])
-
-    def _cleanup_preview_directory(self):
-        if self.preview_directory is not None:
-            self.preview_directory.cleanup()
-            self.preview_directory = None
-
-    def _caption_finished(self, exit_code, _exit_status):
-        active = self.active_request
-        self.active_request = None
-        image = bytes(self.caption_process.readAllStandardOutput())
-        error = bytes(self.caption_process.readAllStandardError()).decode("utf-8", errors="replace").strip()
-        self._cleanup_preview_directory()
-        if active == self.caption_request and active is not None:
-            pixmap = QPixmap()
-            if exit_code == 0 and pixmap.loadFromData(image):
-                self.captioned = pixmap
-                self.update_preview()
-                self.status_changed.emit("")
-            else:
-                self.status_changed.emit("Could not render caption preview.")
-                self.setToolTip(error)
-        elif self.caption_request:
-            self.caption_timer.start()
-
-    def _caption_process_error(self, error):
-        if error == QProcess.FailedToStart:
-            self._caption_finished(-1, QProcess.CrashExit)
-
-    def stop(self):
-        """Stop pending preview work before closing the editor."""
-        self.caption_request = None
-        self.caption_timer.stop()
-        if self.caption_process.state() != QProcess.NotRunning:
-            self.caption_process.kill()
-            self.caption_process.waitForFinished(1000)
-        self._cleanup_preview_directory()
-
-    def update_preview(self):
-        """Fit the image to the preview pane without stretching or cropping it."""
-        if self.source.isNull():
-            self.setText(self.placeholder)
-        else:
-            image = self.captioned if not self.captioned.isNull() else self.source
-            self.setPixmap(image.scaled(self.contentsRect().size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-
-    def resizeEvent(self, event):
-        """Rescale the preview when the window or its layout changes size."""
-        super().resizeEvent(event)
-        self.update_preview()
 
 
 def project_title_asset(paths, slug, image, duration, still_request=None, video_request=None):
@@ -909,6 +792,23 @@ class ProjectGenerationWorker(ProjectMediaWorker):
                 return prompt
         return segment.description
 
+    def queue_video_segment(self, segment, output_path, payload):
+        """Retry an explicitly rejected scene prompt with the server's actual limit."""
+        try:
+            return super().queue_video_segment(segment, output_path, payload)
+        except video.VeniceAPIError as exc:
+            limit = rejected_video_prompt_limit(exc)
+            if (not limit or segment.number < 1 or payload.get("model") != self.video_option.model_id
+                    or prompt_character_count(payload.get("prompt", "")) <= limit):
+                raise
+            self.video_option = replace(self.video_option, constraints={
+                **self.video_option.constraints, "prompt_character_limit": limit,
+            })
+            prompt = self.video_prompt_for_segment(segment)
+            self.progress.emit(segment.number - 1, f"Scene {segment.number}: Venice rejected the prompt length; "
+                               f"retrying with its {limit:,}-character limit.")
+            return super().queue_video_segment(segment, output_path, {**payload, "prompt": prompt})
+
     def validate_pending_scenes(self, scenes, prompts):
         """Validate the scenes still needing generation before any billed request."""
         for scene in scenes:
@@ -1373,8 +1273,10 @@ class ProjectWindow(QMainWindow):
         self.reload_characters()
         self._reset_project()
 
-    def startup_project(self):
+    def startup_project(self, project_path=None):
         """Keep the editor behind the startup choice until a project is ready."""
+        if project_path:
+            self.load_project(project_path)
         while self.current_project_file is None:
             dialog = QMessageBox(self)
             dialog.setWindowTitle("Video Project Builder")
@@ -2583,6 +2485,7 @@ class ProjectWindow(QMainWindow):
         self.schedule_estimate_refresh()
 
     def new_character(self):
+        """Create a character and import its selected image into the shared library."""
         dialog = CharacterDialog(self)
         if dialog.exec() != QDialog.Accepted:
             return
@@ -2590,11 +2493,11 @@ class ProjectWindow(QMainWindow):
         if any(item.name.casefold() == character.name.casefold() for item in self.characters):
             QMessageBox.warning(self, "Duplicate character", "A character with that name already exists.")
             return
-        self.characters.append(character)
-        save_characters(self.characters)
-        self.reload_characters()
+        if self.save_character_library([*self.characters, character]):
+            self.reload_characters()
 
     def edit_character(self):
+        """Save revised character details and update the project's scene selections."""
         row = self.character_list.currentRow()
         if row < 0:
             return
@@ -2606,24 +2509,38 @@ class ProjectWindow(QMainWindow):
         if any(index != row and item.name.casefold() == updated.name.casefold() for index, item in enumerate(self.characters)):
             QMessageBox.warning(self, "Duplicate character", "A character with that name already exists.")
             return
-        self.characters[row] = updated
+        characters = self.characters.copy()
+        characters[row] = updated
+        if not self.save_character_library(characters):
+            return
         for scene in self.scenes:
             scene.character_names = [updated.name if name == old_name else name for name in scene.character_names]
-        save_characters(self.characters)
         self.reload_characters()
 
     def delete_character(self):
+        """Remove a character from the library and from the current project's scenes."""
         row = self.character_list.currentRow()
         if row < 0:
             return
         character = self.characters[row]
         if QMessageBox.question(self, "Delete character", f"Delete '{character.name}' from the library?") != QMessageBox.Yes:
             return
-        self.characters.pop(row)
+        characters = self.characters.copy()
+        characters.pop(row)
+        if not self.save_character_library(characters):
+            return
         for scene in self.scenes:
             scene.character_names = [name for name in scene.character_names if name != character.name]
-        save_characters(self.characters)
         self.reload_characters()
+
+    def save_character_library(self, characters):
+        """Save proposed library changes and report image import or JSON write failures."""
+        try:
+            save_characters(characters)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Character library error", str(exc))
+            return False
+        return True
 
     def load_models(self, parent=None):
         """Start a background refresh of the available Venice models."""
@@ -3024,13 +2941,16 @@ class ProjectWindow(QMainWindow):
             QMessageBox.warning(self, "Could not organize project", str(exc))
 
     def load_project_dialog(self):
-        """Restore a saved project, its assets, and its model selection."""
+        """Select a project file using the file dialog."""
         initial = self.output_dir_edit.text() if self.current_project_file else self.project_parent()
         path, _ = QFileDialog.getOpenFileName(self, "Open Video Project", initial, "Video project (*.json)")
-        if not path:
-            return
+        if path:
+            self.load_project(path)
+
+    def load_project(self, path):
+        """Restore the project at the specified path, its assets, and model selection."""
         try:
-            project_file = Path(path).resolve()
+            project_file = Path(path).expanduser().resolve()
             data = json.loads(project_file.read_text(encoding="utf-8"))
             scenes = [Scene.from_dict(item) for item in data.get("scenes", [])]
             if not scenes:
@@ -3694,10 +3614,16 @@ class ProjectWindow(QMainWindow):
 
 def main():
     """Launch the editor and require a project before editing."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", nargs="?", type=Path, help="Optional video project JSON file to open")
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        parser.print_help()
+        return
     app = QApplication(sys.argv)
+    args = parser.parse_args(app.arguments()[1:])
     window = ProjectWindow()
     window.show()
-    QTimer.singleShot(0, window.startup_project)
+    QTimer.singleShot(0, partial(window.startup_project, args.project))
     sys.exit(app.exec())
 
 

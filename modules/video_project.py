@@ -63,29 +63,73 @@ class Scene:
 
 
 def load_characters(path=CHARACTERS_PATH):
-    """Load the persistent character library."""
-    path = Path(path)
+    """Load character images from the library and import available legacy references."""
+    path = Path(path).expanduser().resolve()
     if not path.exists():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        contents = path.read_text(encoding="utf-8")
+        data = json.loads(contents)
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Could not load character library:\n{path}\n\n{exc}") from exc
     if not isinstance(data, list):
         raise ValueError(f"Character library must contain a JSON array:\n{path}")
-    return [Character.from_dict(item) for item in data if isinstance(item, dict)]
+    records = [item for item in data if isinstance(item, dict)]
+    characters = [_character_from_record(item, path.parent) for item in records]
+    images = (path.parent / "images").resolve()
+    if any(
+        character.image_path and Path(character.image_path).is_file()
+        and (
+            not Path(character.image_path).is_relative_to(images)
+            or Path(str(record.get("image_path", ""))).is_absolute()
+        )
+        for character, record in zip(characters, records)
+    ):
+        return save_characters(characters, path, expected_contents=contents)
+    return characters
 
 
-def save_characters(characters, path=CHARACTERS_PATH):
-    """Atomically save the persistent character library."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(
-        json.dumps([asdict(character) for character in characters], indent=2),
-        encoding="utf-8",
-    )
-    temporary.replace(path)
+def save_characters(characters, path=CHARACTERS_PATH, *, expected_contents=None):
+    """Import images and atomically save the library, checking its prior contents during migration."""
+    path = Path(path).expanduser().resolve()
+    images = (path.parent / "images").resolve()
+    images.mkdir(parents=True, exist_ok=True)
+    records = []
+    for character in characters:
+        record = asdict(character)
+        if character.image_path:
+            source = Path(character.image_path).expanduser().resolve()
+            if source.is_file() and not source.is_relative_to(images):
+                source = _install_project_asset(source, images, reuse=True)
+            if source.is_relative_to(images):
+                record["image_path"] = (Path("images") / source.relative_to(images)).as_posix()
+            else:
+                # Keep missing legacy references so they can be repaired in the editor.
+                record["image_path"] = str(source)
+        records.append(record)
+
+    with NamedTemporaryFile(dir=path.parent, prefix=".characters-", delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+        try:
+            temporary.write(json.dumps(records, indent=2).encode("utf-8"))
+            temporary.close()
+            if expected_contents is not None and path.read_text(encoding="utf-8") != expected_contents:
+                return load_characters(path)
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+    return [_character_from_record(record, path.parent) for record in records]
+
+
+def _character_from_record(record, directory):
+    """Resolve a stored library-relative image path for use by all the applications."""
+    character = Character.from_dict(record)
+    if character.image_path:
+        image = Path(character.image_path).expanduser()
+        if not image.is_absolute() and image.parts[:1] == ("images",):
+            image = directory / image
+        character.image_path = str(image.resolve())
+    return character
 
 
 def probe_audio_duration(path):
@@ -447,8 +491,8 @@ def _remove_original_assets(sources, original_versions):
     return remaining
 
 
-def _install_project_asset(source, directory, *, link=False):
-    """Place an asset at the first available name, preserving any existing files."""
+def _install_project_asset(source, directory, *, link=False, reuse=False):
+    """Install an asset without overwriting files, optionally reusing identical copies."""
     if source.parent == directory:
         return source
     count = 1
@@ -461,6 +505,9 @@ def _install_project_asset(source, directory, *, link=False):
                 _copy_new_file(source, destination)
             return destination
         except FileExistsError:
+            if reuse and destination.is_file() and not destination.is_symlink():
+                if source.read_bytes() == destination.read_bytes():
+                    return destination
             count += 1
             destination = directory / f"{source.stem}-{count}{source.suffix}"
 

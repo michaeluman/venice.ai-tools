@@ -15,7 +15,7 @@ from unittest.mock import patch
 import requests
 
 if not importlib.util.find_spec("mcp") or not importlib.util.find_spec("httpx2"):
-    raise unittest.SkipTest("Install requirements-suno.txt to test Suno projects.")
+    raise unittest.SkipTest("Install requirements.txt to test Suno projects.")
 
 from modules.suno_music_project import DEFAULT_DRAFT, MusicProject, generation_arguments, run_generation
 from modules.music_video import OperationCancelled

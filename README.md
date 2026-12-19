@@ -1,15 +1,9 @@
 # Venice.ai Tools
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/logos/venice/venice-wordmark-off-white.png">
-    <img src="images/logos/venice/venice-wordmark-deep-blue.png" alt="Venice AI logo" height="44">
-  </picture>
+  <img src="images/logos/venice/venice-tile-32.png" alt="Venice AI logo" height="32">
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/logos/suno/suno-wordmark-white.png">
-    <img src="images/logos/suno/suno-wordmark-black.png" alt="Suno logo" height="44">
-  </picture>
+  <img src="images/logos/suno/suno-tile-32.png" alt="Suno logo" height="32">
 </p>
 
 Desktop tools and small Python utilities for creating text, images, video, and speech with the [Venice.ai API](https://venice.ai/).
@@ -28,6 +22,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Image Editor | `venice-ai-image-edit.py` | Compare an original image with successive prompt-driven edits and export revisions. |
 | Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
+| Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, fades, title cards, and timed lyrics. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
@@ -59,7 +54,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-The Python dependencies include PySide6, Requests, Pillow, ffmpeg-python, Markdown, and Beautiful Soup.
+The shared `requirements.txt` installs the Python dependencies for every application, including Suno's MCP client, Demucs for vocal isolation, and faster-whisper for transcription.
 
 ## API key configuration
 
@@ -224,12 +219,18 @@ Start the scene-queue workflow with:
 python venice-ai-video-project.py
 ```
 
+Open an existing project directly by passing its JSON path:
+
+```bash
+python venice-ai-video-project.py "/path/to/my-video.venice-video-project.json"
+```
+
 For complete setup, authoring, generation, file-management, and troubleshooting
 instructions, see the [Video Project Builder user manual](docs/venice-ai-video-project-user-manual.md).
 
-Vocal isolation and local speech-to-text are optional. Install their additional
-dependencies with `pip install -r requirements-music-video.txt`. Manual SRT
-import, editing, and export remain available without those packages.
+Vocal isolation and local speech-to-text use Demucs and faster-whisper, which are
+included in the shared `requirements.txt`. Manual SRT import, editing, and
+export are also available.
 
 This application is intended for longer videos authored scene by scene:
 
@@ -248,6 +249,31 @@ Loading a project immediately scans its expected scene files and marks valid,
 correctly timed clips with checkmarks. Cost estimates exclude those reusable
 clips and quote only scenes that are missing or invalid.
 
+## Music Slideshow
+
+Launch the soundtrack-driven slideshow editor with:
+
+```bash
+python venice-ai-slideshow-project.py
+```
+
+To reopen a saved project directly, pass its JSON file:
+
+```bash
+python venice-ai-slideshow-project.py "/path/to/song.venice-slideshow-project.json"
+```
+
+1. Create a project, choose the WAV or MP3 soundtrack, and set your preferred seconds per slide. The editor builds a slide plan covering the song. Choose the aspect ratio, overall visual style, and Venice text-to-image and reference image models. **Refresh Venice Models** retrieves the currently available selections.
+2. On **Slides**, enter each scene's prompt, adjust its duration, and select recurring characters from the Video Project Builder's shared character library. Automatic mode uses the selected characters' reference images when available. You can also specify text-to-image, reference-to-image, or import a local still.
+3. Generate each slide individually to preview and refine the result, or select **Generate Missing Images** to fill the plan. Images are reused when their inputs are unchanged. The final slide automatically adjusts to cover the rest of the song.
+4. On **Lyrics & Subtitles**, import the lyrics file from Suno or paste the lyrics. Extract the vocal stem using Demucs, then generate timed subtitles with Whisper and review the editable SRT. You may also import a vocal stem or an existing SRT file.
+5. On **Title & Render**, optionally enable the static title card. Choose a local title image or generate a background from a prompt, enter the title caption, and select its alignment. Set the fade time for each still, output resolution, and subtitle burn-in. The title precedes the song and the final subtitle timings are shifted accordingly.
+6. Select **Generate Missing Images & Render Video**. Venice generates missing stills and FFmpeg assembles the slideshow with the original soundtrack. **Open Rendered Video** opens the finished MP4.
+
+Projects retain their imported media, generated stills, settings and slide prompts. The final MP4 is stored in `video/output`, lyrics in `metadata/slideshow-lyrics.txt`, song-relative subtitles in `metadata/slideshow-song.srt`, and video-relative subtitles in `metadata/<project-name>-rendered.srt`.
+
+Image generation uses `VENICE_API_KEY` (including the supported local environment files). Projects using local stills can render with FFmpeg alone. The shared `requirements.txt` includes the packages for optional vocal isolation and lyric alignment.
+
 ## Suno Music Project
 
 <p align="center">
@@ -256,13 +282,15 @@ clips and quote only scenes that are missing or invalid.
 
 See the [Suno AI Music Project User Manual](docs/suno-ai-music-project-user-manual.md)
 for the complete workflow with screenshots, API setup, project organization and recovery.
+For account sign-in, remote authorization, and credential management, see the
+[Suno OAuth setup guide](docs/suno-oauth-setup.md).
 
 The music project application uses [Suno's official MCP service](https://suno.com/mcp)
-and OAuth authorization through your existing Suno account. Install its standalone
-dependencies and start the GUI with:
+and OAuth authorization through your existing Suno account. Install the suite's
+Python dependencies and start the GUI with:
 
 ```bash
-pip install -r requirements-suno.txt
+pip install -r requirements.txt
 python suno-ai-music-project.py
 ```
 

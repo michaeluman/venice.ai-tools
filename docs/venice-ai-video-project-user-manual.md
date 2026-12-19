@@ -21,8 +21,8 @@ Before starting, you need:
 - A Venice API key with access to video generation.
 - A graphical desktop environment supported by PySide6.
 - Enough Venice balance for every scene in the project.
-- Optional Demucs and faster-whisper packages for vocal isolation and automatic
-  subtitle timing. Manual SRT import/edit/export does not require them.
+- Demucs and faster-whisper, included in `requirements.txt`, for optional vocal
+  isolation and automatic subtitle timing.
 
 From the repository root, a typical setup is:
 
@@ -30,7 +30,6 @@ From the repository root, a typical setup is:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-pip install -r requirements-music-video.txt  # optional music preprocessing
 sudo apt install ffmpeg             # Ubuntu or Debian
 export VENICE_API_KEY="your-api-key"
 ```
@@ -48,7 +47,13 @@ Run this command from the repository root:
 python venice-ai-video-project.py
 ```
 
-At startup, choose **New Project** or **Open Project…**. The new-project wizard
+To open a saved project directly, pass its JSON filename to the application:
+
+```bash
+python venice-ai-video-project.py "/path/to/my-video.venice-video-project.json"
+```
+
+When you launch without a filename, choose **New Project** or **Open Project…**. The new-project wizard
 asks for a parent directory and project name first. It remembers the parent
 directory and creates a subfolder named after the project. Describe the overall
 video style, choose a renderer and its settings, then add media on the final page. **Create Project** saves
@@ -242,8 +247,12 @@ The character library is shared across projects and application runs. On Linux
 it is stored at:
 
 ```text
-~/.local/share/venice-ai-video/characters.json
+~/.local/share/venice-ai-video/
+  characters.json
+  images/
 ```
+
+The library's `images/` directory is dedicated to character reference images.
 
 Select **New** and provide:
 
@@ -264,9 +273,12 @@ reference-image limit applies separately to each scene. Generation is blocked
 if a scene exceeds that limit or a selected reference file is missing.
 
 Reference images work best when each file clearly shows one character, matches
-the description, and uses a readable pose and lighting. The application stores
-the image path rather than copying the image, so moving or deleting the file
-breaks the reference until the character record is updated.
+the description, and uses a readable pose and lighting. The application copies
+character reference images into the library's `images/` directory and stores
+their relative paths in `characters.json`. Existing available reference images
+are imported when the library is opened. If a reference is missing, update it
+in the character editor. To move or back up the character library, copy the
+JSON file and its images directory together.
 
 ## 7. Choose the final audio behavior
 
@@ -508,12 +520,14 @@ files.
 
 The request combines the overall video style, character descriptions, scene
 prompt and automatic continuity guidance. The project uses the model's
-advertised character limit when available (including a 2,500-character limit
-for LongCat Distilled). The application shortens its automatic continuity
-guidance when necessary to fit the saved scene text. If the combined project
-prompt itself still exceeds the limit, the render estimate or generation
-preflight identifies the scene and character count. Shorten the overall video
-style, character descriptions or that scene's prompt and retry.
+advertised character limit when available and a 2,500-character fallback for
+the LongCat model family. The application shortens its automatic continuity
+guidance when necessary to fit the saved scene text. If Venice rejects a scene
+prompt with an explicit maximum length, the application applies that limit and
+retries with shorter automatic guidance when possible. If the combined project
+prompt itself still exceeds the limit, the editor identifies the scene and
+character count. Shorten the overall video style, character descriptions or that
+scene's prompt and retry.
 
 ### The final video is shorter than the scene plan
 

@@ -46,9 +46,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Optional music-video preprocessing tools:
-pip install demucs pysubs2 faster-whisper
+# Demucs and faster-whisper are included in requirements.txt.
 # Demucs and ASR dependencies (including PyTorch) may be large.
+# For programmatic SRT editing, pysubs2 is an optional tool.
 # For word/line-level forced alignment, add an appropriate aligner such as WhisperX.
 ```
 

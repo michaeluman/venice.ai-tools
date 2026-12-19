@@ -195,7 +195,8 @@ def extract_vocals(audio_path, output_directory, cancel_event=None, on_process=N
     except RuntimeError as exc:
         if "No module named demucs" in str(exc):
             raise RuntimeError(
-                "Demucs is not installed in this Python environment. Install it with: pip install demucs"
+                "Demucs is not installed in this Python environment. "
+                "Run pip install -r requirements.txt from the repository root."
             ) from exc
         raise
     vocals = output_directory / "htdemucs" / audio_path.stem / "vocals.wav"
@@ -217,7 +218,8 @@ def transcribe_words(vocal_path, model_name="small", cancel_event=None):
         from faster_whisper.audio import decode_audio
     except ImportError as exc:
         raise RuntimeError(
-            "faster-whisper is not installed. Install it with: pip install faster-whisper"
+            "faster-whisper is not installed. "
+            "Run pip install -r requirements.txt from the repository root."
         ) from exc
     model = WhisperModel(model_name, device="auto", compute_type="int8")
     sample_rate = model.feature_extractor.sampling_rate
