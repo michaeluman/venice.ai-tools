@@ -1,6 +1,19 @@
 # Venice.ai Tools
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/logos/venice/venice-wordmark-off-white.png">
+    <img src="images/logos/venice/venice-wordmark-deep-blue.png" alt="Venice AI logo" height="44">
+  </picture>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/logos/suno/suno-wordmark-white.png">
+    <img src="images/logos/suno/suno-wordmark-black.png" alt="Suno logo" height="44">
+  </picture>
+</p>
+
 Desktop tools and small Python utilities for creating text, images, video, and speech with the [Venice.ai API](https://venice.ai/).
+The collection also includes music generation with [Suno](https://suno.com/).
 
 The project is intended for prompt engineers who want a fast way to iterate on generations and for developers who want practical examples of Venice API integration, live model discovery, background requests, cost estimation, file export, and media post-processing.
 
@@ -12,8 +25,10 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | --- | --- | --- |
 | Story Writer | `venice-ai-story-writer.py` | Write and revise long-form Markdown with Venice chat models. |
 | Image Generator | `venice-ai-image.py` | Generate image variants with model-aware dimensions, styles, and parameters. |
+| Image Editor | `venice-ai-image-edit.py` | Compare an original image with successive prompt-driven edits and export revisions. |
 | Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
+| Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
 | Model Listing Helper | `list-models.py` | Print model metadata matching Wan 2.7 from the Venice models endpoint. |
@@ -21,7 +36,8 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 ## Requirements
 
 - Python 3.10 or newer
-- A Venice.ai API key
+- A Venice.ai API key for Venice tools and the optional Suno songwriting feature
+- A Suno account for music generation in the Suno Music Project
 - FFmpeg on `PATH` for either video generator
 - A desktop environment capable of running PySide6 applications
 
@@ -43,7 +59,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-The Python dependencies are PySide6, Requests, ffmpeg-python, Markdown, and Beautiful Soup.
+The Python dependencies include PySide6, Requests, Pillow, ffmpeg-python, Markdown, and Beautiful Soup.
 
 ## API key configuration
 
@@ -53,7 +69,7 @@ Export the API key before starting a tool:
 export VENICE_API_KEY="your-api-key"
 ```
 
-This method works with every entry point. The Story Writer, Image Generator, and Text-to-Speech tool can also read `VENICE_API_KEY` from a local `.env` or `venice.env` file:
+This method works with every Venice entry point and the Suno Music Project's songwriting feature. The Story Writer, Image Generator, Image Editor, Text-to-Speech tool, and Suno Music Project can also read `VENICE_API_KEY` from a local `.env` or `venice.env` file:
 
 ```dotenv
 VENICE_API_KEY="your-api-key"
@@ -126,6 +142,42 @@ Use **Project → Save Project As…** to store the current destination director
 
 To edit an image, select a model labeled **Image-to-image**. Use **Add Images…** to attach local files and **Add Character…** to pick from the Venice AI Video Project character library. Character descriptions are included in the edit prompt, and characters with an image contribute a reference. The request needs at least one image. Drag entries to reorder them so the first image is the base image. The model determines how many images the request can include.
 
+## Image Editor
+
+For the illustrated walkthrough, including iterative edits, revision history,
+saving images and command-line operation, see the [Image Editor user manual](docs/venice-ai-image-edit-user-manual.md).
+
+Start the standalone editor:
+
+```bash
+python venice-ai-image-edit.py
+```
+
+1. Select **Open Image** and choose a PNG, JPEG, or WebP file.
+2. Choose a Venice editing model. **Refresh Models** loads the current image-editing models, output constraints and base prices. FireRed is the initial default.
+3. Describe an edit in the prompt field and select **Apply Edit** (or press `Ctrl+Enter`).
+4. View the result beside the original. The **Compare with** selector can instead show the previous revision for a closer comparison of the last edit.
+5. Enter another prompt and apply it. The selected revision is the source for the next request.
+6. Use **Undo**, **Redo**, **Reset to Original**, or the edit history to revisit earlier images. Editing an earlier revision creates another history entry, preserving the other revisions.
+7. Use **Save Image As** to export the selected revision as PNG, JPEG, or WebP.
+
+The original and generated revisions are held in memory for the current session. Save the revisions you want to keep before opening another image or closing the editor. The displayed base price excludes any input-image or prompt-enhancement charges.
+
+### Command-line image editing
+
+The same editing module works independently of the GUI:
+
+```bash
+python venice-ai-image-edit.py --list-models
+
+python venice-ai-image-edit.py --input original.jpg --output edited.png \
+    --model firered-image-edit \
+    --prompt "Replace the gray sky with a warm sunset" \
+    --prompt "Remove the telephone wires"
+```
+
+Repeating `--prompt` applies each instruction to the previous result. The output is saved after each successful edit, so a later request failure leaves the last completed image available. Use `--help` to see the other options. Python applications can also import `edit_image`, `fetch_edit_models`, `EditImage`, and `EditSession` from `modules.image_edit` without importing Qt.
+
 ## Video Generator
 
 <p align="center">
@@ -186,11 +238,69 @@ This application is intended for longer videos authored scene by scene:
 3. Optionally choose an MP3 or WAV soundtrack and a title card with a caption. Supply a still image, leave it blank to generate a still from the overall style, or choose a text-to-video model to generate a video title. A soundtrack creates a scene queue sized to cover its duration.
 4. Select **Create Project** to save the project JSON and open the editor. Add an overall visual style, create any recurring characters, and write each scene prompt.
 5. For a music video, enter or import lyrics, optionally isolate vocals with Demucs, and review timed SRT subtitles before rendering.
-6. Select **Estimate Cost** for a live Venice quote. **Start Generation** saves and renders the project. Reusable scenes are stored in `video/scenes` and final videos and subtitles in `video/output`.
+6. Select **Estimate Cost** for a live Venice quote. **Start Generation** saves and renders the project. Reusable scenes are stored in `video/scenes`, final videos in `video/output`, and lyrics and subtitles in `metadata`.
+
+When an existing project has misplaced files or missing resource folders, the
+organizer offers a destination dropdown for each recognized file. You can also
+open it from **File → Organize Project Files…**.
 
 Loading a project immediately scans its expected scene files and marks valid,
 correctly timed clips with checkmarks. Cost estimates exclude those reusable
 clips and quote only scenes that are missing or invalid.
+
+## Suno Music Project
+
+<p align="center">
+  <img src="images/suno-music-project/09-completed-project.png" alt="Suno Music Project demonstration with lyrics, music style and two downloaded takes" width="85%">
+</p>
+
+See the [Suno AI Music Project User Manual](docs/suno-ai-music-project-user-manual.md)
+for the complete workflow with screenshots, API setup, project organization and recovery.
+
+The music project application uses [Suno's official MCP service](https://suno.com/mcp)
+and OAuth authorization through your existing Suno account. Install its standalone
+dependencies and start the GUI with:
+
+```bash
+pip install -r requirements-suno.txt
+python suno-ai-music-project.py
+```
+
+Select **Connect / Refresh Models** to sign in to Suno and load the models available
+on your account. In **Settings → Suno Authorization Browser…**, select a Google
+Chrome profile to use for future logins or choose the system default browser.
+Use **Cancel Connection** to stop a pending browser sign-in. OAuth credentials are stored privately in the user's local data
+directory, outside the projects. For terminal setup, run `python -m modules.suno_mcp`.
+If the browser is on another computer, add `--no-browser` and paste the callback
+address into the terminal after completing the browser sign-in.
+
+Use **New Project** to select a name and parent folder, then enter a description
+in Simple mode or lyrics and style in Custom mode. Choose MP3, WAV, or both,
+and select **Generate Songs**. Suno returns two takes per generation request.
+Download availability and credits depend on your Suno plan, and the application
+asks for permission if Suno requires a download credit.
+
+To prepare a song with Venice AI, enter the song idea in **Song prompt**. Select
+**Refresh Models** beside **Venice text model**, choose a text model, and select
+**Generate Lyrics and Style**. The application uses `VENICE_API_KEY` from the
+environment or local `.env` / `venice.env` file, or prompts for a key if needed.
+The lyrics and music style are filled in together and the editor switches to
+Custom mode. Review and edit either field before selecting **Generate Songs**.
+For an instrumental song, select **Instrumental** and use **Generate Music Style**.
+The project remembers the Venice model and original song prompt along with the
+editable draft and the resulting Suno generation history.
+
+Each project has a portable `<name>.suno-music-project.json` manifest which records
+the draft, requests, clip IDs, statuses, and relative audio paths. Audio files are
+stored under `audio/`. Saving a vocal draft exports `metadata/lyrics.txt`, and each
+generation with custom lyrics saves a numbered lyrics file (for example
+`metadata/Northern-Lights-001-lyrics.txt`). These UTF-8 files contain the sung lines
+and can be selected with **Import Lyrics** in the Venice AI Video Project.
+Use the numbered file that matches the chosen soundtrack. Use
+**Resume / Download** to continue a saved request after an interruption, or to
+repeat a missing download. The application retains the original generation's
+idempotency key so a retry within Suno's 24-hour window reuses the same request.
+Select a saved take to play it in the GUI or open the project folder.
 
 ## Classic one-minute video generator
 

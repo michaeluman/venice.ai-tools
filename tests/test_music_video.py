@@ -1,5 +1,7 @@
 """Tests for music-video resource and subtitle helpers."""
 
+import shutil
+import subprocess
 import tempfile
 import threading
 import sys
@@ -132,6 +134,15 @@ class MusicVideoTests(unittest.TestCase):
         shifted = offset_cues(cues, 7)
         self.assertEqual((shifted[0].start, shifted[-1].end), (8.25, 11.125))
 
+    def test_multiline_subtitle_caption(self):
+        """Preserve line breaks in a single caption from typed escapes and carriage returns."""
+        expected = [SubtitleCue(0, 5, "First line\nSecond line\nThird line")]
+        for caption in ("First line\nSecond line\nThird line", r"First line\nSecond line\r\nThird line",
+                        "First line\r\nSecond line\rThird line"):
+            with self.subTest(caption=caption):
+                self.assertEqual(parse_srt(format_srt([SubtitleCue(0, 5, caption)])), expected)
+                self.assertEqual(parse_srt(f"1\r\n00:00:00,000 --> 00:00:05,000\r\n{caption}"), expected)
+
     def test_lyric_alignment_anchors_line_starts_after_recognition_errors(self):
         words = [
             TimedWord(index, index + 0.5, text)
@@ -182,6 +193,40 @@ class MusicVideoTests(unittest.TestCase):
         value = subtitle_filter("lyrics.srt", "Noto Sans", 500)
         self.assertIn("FontName=Noto Sans", value)
         self.assertIn("FontSize=144", value)
+        self.assertIn("Alignment=2", value)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_title_caption_positions_render_at_selected_alignment(self):
+        """Verify all seven positions with the actual FFmpeg/libass renderer."""
+        with tempfile.TemporaryDirectory() as directory:
+            srt = Path(directory) / "title.srt"
+            srt.write_text(format_srt([SubtitleCue(0, 1, "Example title\nSecond line")]), encoding="utf-8")
+            positions = {7: ("left", "top"), 8: ("center", "top"), 9: ("right", "top"),
+                         5: ("center", "middle"), 1: ("left", "bottom"),
+                         2: ("center", "bottom"), 3: ("right", "bottom")}
+            for alignment, (horizontal, vertical) in positions.items():
+                with self.subTest(alignment=alignment):
+                    result = subprocess.run([
+                        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:d=1",
+                        "-vf", subtitle_filter(srt, "DejaVu Sans", 22, alignment), "-frames:v", "1",
+                        "-pix_fmt", "gray", "-f", "rawvideo", "-threads", "1", "pipe:1",
+                    ], capture_output=True, check=True)
+                    frame = np.frombuffer(result.stdout, dtype=np.uint8).reshape(360, 640)
+                    y, x = np.where(frame > 100)
+                    cx = (x.min() + x.max()) / 2
+                    cy = (y.min() + y.max()) / 2
+                    if horizontal == "center":
+                        self.assertAlmostEqual(cx, 320, delta=4)
+                    elif horizontal == "left":
+                        self.assertLess(cx, 160)
+                    else:
+                        self.assertGreater(cx, 480)
+                    if vertical == "middle":
+                        self.assertAlmostEqual(cy, 180, delta=8)
+                    elif vertical == "top":
+                        self.assertLess(cy, 140)
+                    else:
+                        self.assertGreater(cy, 220)
 
     @patch("modules.music_video.shutil.which", return_value="/usr/bin/ffmpeg")
     @patch("modules.music_video.run_cancellable")

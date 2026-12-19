@@ -15,6 +15,19 @@ class OperationCancelled(RuntimeError):
     """Raised when a background media operation is cancelled."""
 
 
+TITLE_CAPTION_POSITIONS = (
+    (7, "Top left"), (8, "Top center"), (9, "Top right"),
+    (5, "Center (vertical and horizontal)"),
+    (1, "Bottom left"), (2, "Bottom center"), (3, "Bottom right"),
+)
+DEFAULT_TITLE_ALIGNMENT = 2
+
+
+def title_caption_alignment(value):
+    """Return a supported title-caption alignment, defaulting to bottom center."""
+    return value if isinstance(value, int) and value in dict(TITLE_CAPTION_POSITIONS) else DEFAULT_TITLE_ALIGNMENT
+
+
 @dataclass(frozen=True)
 class ProjectPaths:
     """Canonical resource directories beneath a music-video project root."""
@@ -46,8 +59,13 @@ class ProjectPaths:
         """Return the folder for project sidecar metadata."""
         return self.root / "metadata"
 
+    @property
+    def resource_directories(self):
+        """Return the persistent destinations for project resources."""
+        return (self.audio, self.images, self.scenes, self.output, self.metadata)
+
     def create(self):
-        for path in (self.audio, self.images, self.scenes, self.output, self.temporary, self.metadata):
+        for path in (*self.resource_directories, self.temporary):
             path.mkdir(parents=True, exist_ok=True)
         return self
 
@@ -460,8 +478,17 @@ def _srt_timestamp(seconds):
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{milliseconds:03d}"
 
 
+def normalize_caption_text(text):
+    """Convert typed escape sequences and carriage returns to subtitle line breaks."""
+    text = str(text).replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # Blank lines delimit SRT cues, so keep only the nonempty lines of a caption.
+    return "\n".join(line.strip() for line in text.split("\n") if line.strip())
+
+
 def format_srt(cues):
     """Serialize validated cues as UTF-8 SRT text."""
+    cues = [SubtitleCue(cue.start, cue.end, normalize_caption_text(cue.text)) for cue in cues]
     validate_cues(cues)
     blocks = []
     for index, cue in enumerate(cues, 1):
@@ -493,7 +520,7 @@ def parse_srt(text):
         )
 
     cues = []
-    normalized = str(text).replace("\r\n", "\n").strip()
+    normalized = str(text).replace("\r\n", "\n").replace("\r", "\n").strip()
     for block in re.split(r"\n\s*\n", normalized) if normalized else []:
         lines = block.splitlines()
         timing_index = next((i for i, line in enumerate(lines) if "-->" in line), -1)
@@ -502,7 +529,7 @@ def parse_srt(text):
         match = timestamp.fullmatch(lines[timing_index].strip())
         if not match:
             raise ValueError(f"Malformed SRT timestamp: {lines[timing_index]}")
-        cue_text = "\n".join(lines[timing_index + 1 :]).strip()
+        cue_text = normalize_caption_text("\n".join(lines[timing_index + 1 :]))
         cues.append(SubtitleCue(seconds(match, "s"), seconds(match, "e"), cue_text))
     validate_cues(cues)
     return cues
@@ -516,18 +543,22 @@ def ffmpeg_filter_path(path):
     return value
 
 
-def subtitle_filter(srt_path, font_name, font_size):
+def subtitle_filter(srt_path, font_name, font_size, alignment=DEFAULT_TITLE_ALIGNMENT):
     """Return the libass filter expression for a user-selected font and size."""
     safe_font = str(font_name).replace("'", "").replace(",", " ").strip() or "DejaVu Sans"
     size = max(8, min(int(font_size), 144))
+    # FFmpeg's libass force_style uses SSA alignment bits, while project
+    # settings use the conventional ASS numeric-keypad positions.
+    libass_alignment = {1: 1, 2: 2, 3: 3, 5: 10, 7: 5, 8: 6, 9: 7}[title_caption_alignment(alignment)]
     style = (
         f"FontName={safe_font},FontSize={size},PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,Outline=2,Shadow=1,Alignment=2,MarginV=65"
+        f"OutlineColour=&H00000000,Outline=2,Shadow=1,Alignment={libass_alignment},MarginV=65"
     )
     return f"subtitles=filename='{ffmpeg_filter_path(srt_path)}':force_style='{style}'"
 
 
-def burn_subtitles(input_video, srt_path, output_video, font_name, font_size, cancel_event=None):
+def burn_subtitles(input_video, srt_path, output_video, font_name, font_size, cancel_event=None, *,
+                   alignment=DEFAULT_TITLE_ALIGNMENT):
     """Burn an SRT into a video with FFmpeg/libass."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -542,7 +573,7 @@ def burn_subtitles(input_video, srt_path, output_video, font_name, font_size, ca
         "-i",
         input_video,
         "-vf",
-        subtitle_filter(srt_path, font_name, font_size),
+        subtitle_filter(srt_path, font_name, font_size, alignment),
         "-c:v",
         "libx264",
         "-preset",
@@ -559,6 +590,13 @@ def burn_subtitles(input_video, srt_path, output_video, font_name, font_size, ca
     ]
     run_cancellable(command, cancel_event)
     return output_video
+
+
+def title_frame_filter(frame_size):
+    """Scale and pad a still or scene to the title card's output frame dimensions."""
+    width, height = frame_size
+    return (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
 
 
 def make_title_clip(image_path, output_path, duration, cancel_event=None):
@@ -612,11 +650,7 @@ def prepend_title_card(input_video, image_path, output_path, duration, cancel_ev
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.unlink(missing_ok=True)
-    width, height = frame_size
-    normalize = (
-        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
-    )
+    normalize = f"{title_frame_filter(frame_size)},fps=30,format=yuv420p"
     padding = f"tpad=stop_mode=clone:stop_duration={duration:.3f}," if generated_video else ""
     filter_graph = (
         f"[0:v]{normalize},{padding}trim=duration={duration:.3f},setpts=PTS-STARTPTS[title];"

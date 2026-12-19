@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import runpy
+import shutil
 import tempfile
 import threading
 import unittest
@@ -100,7 +101,7 @@ class ProjectWizardTests(unittest.TestCase):
             wizard.lyrics.edit.setText(str(lyrics))
             wizard.title_enabled.setChecked(True)
             wizard.title.edit.setText(str(title))
-            wizard.title_caption.setText("Portrait Video")
+            wizard.title_caption.setPlainText("Portrait Video\nSecond line")
             wizard.strip_audio.setChecked(False)
             with patch("modules.project_wizard.probe_audio_duration", return_value=6.0), patch.object(
                 QMessageBox, "question", return_value=QMessageBox.Ok,
@@ -129,7 +130,8 @@ class ProjectWizardTests(unittest.TestCase):
                 reopened.startup_project()
             reopened.models_loaded(models, "Catalog loaded")
             self.assertEqual(reopened.quote_configuration()[1:], ("720p", "9:16"))
-            self.assertEqual(reopened.title_caption_edit.text(), "Portrait Video")
+            self.assertEqual(reopened.title_caption_edit.toPlainText(), "Portrait Video\nSecond line")
+            self.assertEqual(saved["music_video"]["title_caption"], "Portrait Video\nSecond line")
             self.assertEqual(reopened.lyrics_edit.toPlainText(), expected_lyrics)
             self.assertFalse(reopened.remove_audio_checkbox.isChecked())
             self.assertTrue(reopened.uses_image_model())
@@ -141,6 +143,48 @@ class ProjectWizardTests(unittest.TestCase):
                 reopened.import_lyrics()
             self.assertEqual(reopened.lyrics_edit.toPlainText(), plain_lyrics)
             reopened.close()
+            window.close()
+
+    def test_soundtrack_play_button_uses_current_file_and_stops(self):
+        """Play the selected WAV or MP3 and reset the button when playback stops."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = QSettings(str(root / "settings.ini"), QSettings.IniFormat)
+            window_class = self.project["ProjectWindow"]
+            with patch.dict(window_class.__init__.__globals__, {"QSettings": lambda *_: settings, "load_characters": list}):
+                window = window_class()
+            window.api_key = ""
+            button = window.soundtrack_play_button
+            player = window.soundtrack_player
+            states = self.project["QMediaPlayer"].PlaybackState
+            self.assertFalse(button.isEnabled())
+            self.assertFalse(button.icon().isNull())
+            with patch.object(player, "setSource") as set_source, patch.object(player, "play") as play, patch.object(
+                player, "stop",
+            ) as stop, patch.object(window.preview_player, "stop") as stop_preview:
+                for extension in ("wav", "mp3"):
+                    soundtrack = root / f"song.{extension}"
+                    soundtrack.touch()
+                    window.audio_edit.setText(str(soundtrack))
+                    self.assertTrue(button.isEnabled())
+                    with patch.object(player, "playbackState", return_value=states.StoppedState):
+                        button.click()
+                    self.assertEqual(set_source.call_args.args[0].toLocalFile(), str(soundtrack))
+                    play.assert_called_once()
+                    stop_preview.assert_called_once()
+                    player.playbackStateChanged.emit(states.PlayingState)
+                    self.assertEqual(button.toolTip(), "Stop soundtrack")
+                    stop.reset_mock()
+                    with patch.object(player, "playbackState", return_value=states.PlayingState):
+                        button.click()
+                    stop.assert_called_once()
+                    player.playbackStateChanged.emit(states.StoppedState)
+                    self.assertEqual(button.toolTip(), "Play soundtrack")
+                    play.reset_mock()
+                    stop_preview.reset_mock()
+                window.audio_edit.clear()
+                self.assertFalse(button.isEnabled())
+                self.assertTrue(set_source.call_args.args[0].isEmpty())
             window.close()
 
     def test_generated_title_uses_overall_style_and_its_own_model(self):
@@ -179,7 +223,7 @@ class ProjectWizardTests(unittest.TestCase):
             self.assertEqual(wizard.title_prompt.toPlainText(), prompt)
             self.assertEqual(wizard.title_video.model.count(), 1)
             wizard.title_video.duration.setCurrentIndex(wizard.title_video.duration.findData(12))
-            wizard.title_caption.setText("Dawn")
+            wizard.title_caption.setPlainText(r"Dawn\nA new day")
             wizard.button(wizard.WizardButton.FinishButton).click()
             self.assertEqual(wizard.result(), QDialog.Accepted)
 
@@ -189,7 +233,7 @@ class ProjectWizardTests(unittest.TestCase):
             self.assertEqual(saved["video_model"], "scene-model")
             self.assertEqual(saved["music_video"]["title_video_model"], "title-model")
             self.assertEqual(saved["music_video"]["title_duration_seconds"], 12)
-            self.assertEqual(saved["music_video"]["title_caption"], "Dawn")
+            self.assertEqual(saved["music_video"]["title_caption"], "Dawn\nA new day")
             self.assertEqual(saved["music_video"]["title_image_path"], "")
             with patch.object(QFileDialog, "getOpenFileName", return_value=(str(project_file), "")), patch.object(
                 reopened, "ensure_api_key", return_value=False,
@@ -296,7 +340,9 @@ class ProjectWizardTests(unittest.TestCase):
             finished = QEventLoop()
             with patch.object(QFileDialog, "getOpenFileName", return_value=(str(project_file), "")), patch.object(
                 self.project["ProjectTitleWorker"], "post_json", return_value=response,
-            ) as post, patch.object(window, "refresh_balance"):
+            ) as post, patch.object(window, "refresh_balance"), patch.object(
+                self.project["OrganizeProjectDialog"], "exec", return_value=QDialog.Rejected,
+            ):
                 window.load_project_dialog()
                 self.assertIsNotNone(window.title_thread)
                 window.title_thread.finished.connect(finished.quit)
@@ -306,6 +352,7 @@ class ProjectWizardTests(unittest.TestCase):
                 title = Path(window.rendered_title_edit.text())
                 self.assertEqual(title.parent, root / "images")
                 self.assertTrue(title.is_file())
+                self.assertFalse(window.still_title_preview.source.isNull())
                 saved = json.loads(project_file.read_text(encoding="utf-8"))
                 self.assertEqual(saved["music_video"]["title_image_path"], f"images/{title.name}")
                 self.assertEqual(saved["music_video"]["title_source"], "generate_image")
@@ -325,6 +372,7 @@ class ProjectWizardTests(unittest.TestCase):
                 window.tabs.setCurrentWidget(window.render_tab)
                 self.assertTrue(window.render_form.isRowVisible(window.generate_title_image_button))
                 self.assertFalse(window.preview_title_button.isEnabled())
+                self.assertTrue(window.still_title_preview.source.isNull())
                 self.assertIsNone(window.title_thread)
                 window.generate_title_image_button.click()
                 self.assertIsNotNone(window.title_thread)
@@ -336,11 +384,71 @@ class ProjectWizardTests(unittest.TestCase):
                 new_title = Path(window.rendered_title_edit.text())
                 self.assertNotEqual(new_title, title)
                 self.assertTrue(new_title.is_file())
+                self.assertFalse(window.still_title_preview.source.isNull())
                 self.assertEqual(post.call_count, 2)
                 self.assertEqual(post.call_args.args[1]["prompt"], "A watercolor harbor")
                 with patch.object(QDesktopServices, "openUrl", return_value=True) as open_url:
                     window.preview_title_button.click()
                 self.assertEqual(open_url.call_args.args[0].toLocalFile(), str(new_title))
+            window.close()
+
+    def test_render_displays_selected_still_title_image(self):
+        """Preview imported still titles and clear the preview for missing files and videos."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = QSettings(str(root / "settings.ini"), QSettings.IniFormat)
+            window_class = self.project["ProjectWindow"]
+            with patch.dict(window_class.__init__.__globals__, {
+                "QSettings": lambda *_: settings, "load_characters": list,
+            }):
+                window = window_class()
+            window.api_key = ""
+            image = QImage(640, 360, QImage.Format_RGB32)
+            image.fill(0xFF4080AF)
+            title = root / "title.png"
+            self.assertTrue(image.save(str(title)))
+            window._apply_project(root / "Title.json", {
+                "project_name": "Title", "output_directory": str(root), "music_video": {
+                    "title_source": "image", "title_image_path": "title.png",
+                },
+            }, [self.project["Scene"](1, 5)])
+            window.tabs.setCurrentWidget(window.render_tab)
+            window.show()
+            self.app.processEvents()
+            self.assertTrue(window.still_title_panel.isVisible())
+            self.assertEqual(window.still_title_preview.source.size(), image.size())
+            preview = window.still_title_preview.pixmap()
+            self.assertAlmostEqual(preview.width() / preview.height(), 640 / 360, delta=0.02)
+            self.assertEqual(window.title_alignment_combo.currentData(), 2)
+            if shutil.which("ffmpeg"):
+                window.title_caption_edit.setPlainText("First line\nSecond line")
+                window.title_alignment_combo.setCurrentIndex(window.title_alignment_combo.findData(8))
+                for _ in range(120):
+                    if not window.still_title_preview.captioned.isNull():
+                        break
+                    QTest.qWait(25)
+                self.assertFalse(window.still_title_preview.captioned.isNull(), window.title_preview_status.text())
+                self.assertEqual(window.project_payload()["music_video"]["title_caption_alignment"], 8)
+                saved = window.project_payload()
+                window._apply_project(root / "Title.json", saved, window.scenes)
+                self.assertEqual(window.title_alignment_combo.currentData(), 8)
+                self.assertEqual(window.title_caption_edit.toPlainText(), "First line\nSecond line")
+                window.title_alignment_combo.setCurrentIndex(window.title_alignment_combo.findData(5))
+                for _ in range(120):
+                    if not window.still_title_preview.captioned.isNull():
+                        break
+                    QTest.qWait(25)
+                self.assertFalse(window.still_title_preview.captioned.isNull(), window.title_preview_status.text())
+                window.title_caption_edit.clear()
+                self.assertTrue(window.still_title_preview.captioned.isNull())
+
+            window.title_image_edit.setText(str(root / "missing.png"))
+            self.assertTrue(window.still_title_preview.source.isNull())
+            self.assertIn("could not be loaded", window.still_title_preview.text())
+            window.title_source_combo.setCurrentIndex(window.title_source_combo.findData("generate"))
+            self.assertTrue(window.still_title_panel.isHidden())
+            window.title_source_combo.setCurrentIndex(window.title_source_combo.findData("none"))
+            self.assertTrue(window.still_title_panel.isHidden())
             window.close()
 
     def test_tabs_can_be_opened_during_vocal_extraction(self):
@@ -444,7 +552,9 @@ class ProjectWizardTests(unittest.TestCase):
                 reopened = window_class()
             window.api_key = reopened.api_key = ""
 
-            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(project_file), "")):
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(project_file), "")), patch.object(
+                self.project["OrganizeProjectDialog"], "exec", return_value=QDialog.Rejected,
+            ):
                 window.load_project_dialog()
             window.style_edit.setPlainText("Unsaved style")
             worker = self.project["MusicPreparationWorker"]
@@ -457,16 +567,83 @@ class ProjectWizardTests(unittest.TestCase):
                 finished.exec()
 
             self.assertIsNone(window.music_thread)
-            out = root / "video/output/Subtitles.srt"
+            out = root / "metadata/Subtitles.srt"
             subtitles = out.read_text(encoding="utf-8")
             self.assertIn("00:00:01,250 --> 00:00:02,000", subtitles)
             self.assertEqual(window.srt_edit.toPlainText(), subtitles)
-            original["music_video"]["srt_path"] = "video/output/Subtitles.srt"
+            original["music_video"]["srt_path"] = "metadata/Subtitles.srt"
             self.assertEqual(json.loads(project_file.read_text(encoding="utf-8")), original)
             with patch.object(QFileDialog, "getOpenFileName", return_value=(str(project_file), "")):
                 reopened.load_project_dialog()
             self.assertEqual(reopened.srt_edit.toPlainText(), subtitles)
             reopened.close()
+            window.close()
+
+    def test_open_offers_organization_with_editable_destinations(self):
+        """Review default choices, skip a file, and organize it later without losing edits."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project_file = root / "Demo.venice-video-project.json"
+            soundtrack = root / "song.wav"
+            lyrics = root / "lyrics.txt"
+            subtitles = root / "Demo.srt"
+            notes = root / "notes.md"
+            soundtrack.touch()
+            lyrics.write_text("Hello", encoding="utf-8")
+            subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
+            notes.write_text("Notes", encoding="utf-8")
+            project_file.write_text(json.dumps({
+                "version": 2, "project_name": "Demo", "output_directory": str(root), "scenes": [{}],
+                "audio_path": "song.wav", "music_video": {"lyrics_text": "Hello", "lyrics_path": "lyrics.txt",
+                                                          "srt_path": "Demo.srt"},
+            }), encoding="utf-8")
+            settings = QSettings(str(root / "settings.ini"), QSettings.IniFormat)
+            window_class = self.project["ProjectWindow"]
+            with patch.dict(window_class.__init__.__globals__, {"QSettings": lambda *_: settings, "load_characters": list}):
+                window = window_class()
+            window.api_key = ""
+
+            def review(dialog):
+                self.assertEqual(dialog.destinations[soundtrack].currentText(), "audio/")
+                self.assertEqual(dialog.destinations[lyrics].currentText(), "metadata/")
+                self.assertEqual(dialog.destinations[subtitles].currentText(), "metadata/")
+                dialog.destinations[soundtrack].setCurrentIndex(dialog.destinations[soundtrack].findText("metadata/"))
+                dialog.destinations[subtitles].setCurrentIndex(0)
+                dialog.destinations[notes].setCurrentIndex(0)
+                return QDialog.Accepted
+
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(project_file), "")), patch.object(
+                self.project["OrganizeProjectDialog"], "exec", return_value=QDialog.Rejected,
+            ):
+                window.load_project_dialog()
+            self.assertTrue(soundtrack.exists())
+            self.assertEqual(window.audio_edit.text(), str(soundtrack))
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(project_file), "")), patch.object(
+                self.project["OrganizeProjectDialog"], "exec", review,
+            ):
+                window.load_project_dialog()
+            self.assertEqual(window.audio_edit.text(), str(root / "metadata/song.wav"))
+            self.assertEqual(window.lyrics_path, str(root / "metadata/lyrics.txt"))
+
+            def review_remaining(dialog):
+                self.assertEqual(dialog.destinations[subtitles].currentText(), "metadata/")
+                dialog.destinations[notes].setCurrentIndex(0)
+                dialog.destinations[root / "metadata/song.wav"].setCurrentIndex(0)
+                return QDialog.Accepted
+
+            window.style_edit.setPlainText("Unsaved style")
+            with patch.object(self.project["OrganizeProjectDialog"], "exec", review_remaining):
+                window.organize_action.trigger()
+            self.assertEqual(window.style_edit.toPlainText(), "Unsaved style")
+            self.assertEqual(window.audio_edit.text(), str(root / "metadata/song.wav"))
+            self.assertEqual(window.srt_path_edit.text(), str(root / "metadata/Demo.srt"))
+            self.assertEqual(window.project_payload()["music_video"]["lyrics_path"], "metadata/lyrics.txt")
+            self.assertTrue(notes.is_file())
+            self.assertFalse(soundtrack.exists())
+            self.assertEqual(json.loads(project_file.read_text())["audio_path"], "metadata/song.wav")
+            window.save_project_dialog()
+            self.assertEqual(json.loads(project_file.read_text())["audio_path"], "metadata/song.wav")
+            self.assertTrue((root / "tmp").is_dir())
             window.close()
 
     def test_status_bar_refreshes_balance_and_quotes_after_scene_changes(self):

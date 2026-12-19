@@ -8,11 +8,12 @@ from markdown import markdown
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QImageReader
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
     QWizard, QWizardPage,
 )
 
+from modules.music_video import normalize_caption_text
 from modules.video_project import (
     loose_project_assets, new_project_paths, plan_scene_durations, probe_audio_duration,
     project_slug, supported_scene_durations,
@@ -24,6 +25,64 @@ MODEL_KIND_LABELS = {
     "image": "Image-to-video",
 }
 LYRICS_FILE_FILTER = "Lyrics (*.txt *.md *.markdown)"
+
+
+class OrganizeProjectDialog(QDialog):
+    """Let the user review and override destinations before moving project resources."""
+
+    def __init__(self, parent, paths, assets, missing):
+        super().__init__(parent)
+        self.setWindowTitle("Organize Project Files")
+        self.resize(820, 460)
+        layout = QVBoxLayout(self)
+        location = QLabel(str(paths.root))
+        location.setTextFormat(Qt.PlainText)
+        location.setWordWrap(True)
+        layout.addWidget(location)
+        instructions = QLabel("Review each suggested destination. Choose Leave in place to skip a file. "
+                              "Existing filenames are preserved using numeric suffixes if needed.")
+        instructions.setWordWrap(True)
+        layout.addWidget(instructions)
+        if missing:
+            folders = ", ".join(path.relative_to(paths.root).as_posix() + "/" for path in missing)
+            label = QLabel(f"Folders to create: {folders}")
+            label.setWordWrap(True)
+            layout.addWidget(label)
+
+        self.destinations = {}
+        self.table = QTableWidget(len(assets), 2)
+        self.table.setHorizontalHeaderLabels(["Current location", "Destination folder"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table.verticalHeader().hide()
+        for row, (source, suggested) in enumerate(sorted(assets.items())):
+            name = source.relative_to(paths.root).as_posix()
+            item = QTableWidgetItem(name)
+            item.setToolTip(name)
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            self.table.setItem(row, 0, item)
+            choice = QComboBox()
+            choice.addItem("Leave in place", None)
+            for directory in paths.resource_directories:
+                choice.addItem(directory.relative_to(paths.root).as_posix() + "/", str(directory))
+            choice.setCurrentIndex(choice.findData(str(suggested)))
+            self.table.setCellWidget(row, 1, choice)
+            self.destinations[source] = choice
+        if assets:
+            layout.addWidget(self.table)
+        else:
+            layout.addWidget(QLabel("No misplaced files found."))
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Organize Project")
+        buttons.button(QDialogButtonBox.Cancel).setText("Skip")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected_destinations(self):
+        """Return only the files the user chose to relocate."""
+        return {source: Path(choice.currentData()) for source, choice in self.destinations.items()
+                if choice.currentData() is not None}
 
 
 def read_lyrics_file(path):
@@ -283,7 +342,9 @@ class NewProjectWizard(QWizard):
         self.title_duration = QSpinBox()
         self.title_duration.setRange(5, 10)
         self.title_duration.setSuffix(" seconds")
-        self.title_caption = QLineEdit()
+        self.title_caption = QPlainTextEdit()
+        self.title_caption.setPlaceholderText("Press Enter for another centered line")
+        self.title_caption.setMaximumHeight(80)
         self.soundtrack = _PathField("Choose Soundtrack", "Audio (*.mp3 *.wav)")
         self.soundtrack.edit.setPlaceholderText("Optional MP3 or WAV")
         self.lyrics = _PathField("Choose Lyrics File", LYRICS_FILE_FILTER)
@@ -465,7 +526,7 @@ class NewProjectWizard(QWizard):
                 "title_video_model": title_model,
                 "title_image_path": title_image,
                 "title_duration_seconds": title_duration,
-                "title_caption": self.title_caption.text().strip() if title_enabled else "",
+                "title_caption": normalize_caption_text(self.title_caption.toPlainText()) if title_enabled else "",
             },
         }
         self.create_project(paths, project_file, data, bool(existing))

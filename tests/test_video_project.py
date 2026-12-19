@@ -13,8 +13,10 @@ from modules.video_project import (
     build_scene_prompt,
     create_project_document,
     load_characters,
+    misplaced_project_assets,
     mux_project_audio,
     new_project_paths,
+    organize_project_document,
     plan_scene_durations,
     probe_video_duration,
     project_slug,
@@ -45,7 +47,7 @@ class VideoProjectTests(unittest.TestCase):
             self.assertFalse(source.exists())
             self.assertEqual((paths.images / "title.png").read_bytes(), b"existing")
             self.assertEqual((paths.images / "title-2.png").read_bytes(), b"selected")
-            self.assertTrue((paths.audio / "lyrics.txt").is_file())
+            self.assertTrue((paths.metadata / "lyrics.txt").is_file())
             self.assertTrue((paths.metadata / "notes.json").is_file())
             self.assertTrue((paths.scenes / "Northern-Lights-scene-1.mp4").is_file())
             saved = json.loads(project_file.read_text(encoding="utf-8"))
@@ -71,6 +73,63 @@ class VideoProjectTests(unittest.TestCase):
             self.assertEqual(set(paths.root.iterdir()), {source, project_file})
             self.assertEqual(project_file.read_text(encoding="utf-8"), "{}")
             self.assertEqual(source.read_text(encoding="utf-8"), "First line")
+
+    def test_organize_existing_project_updates_legacy_paths_without_overwriting(self):
+        """Move selected files, retain other projects, and preserve legacy references."""
+        with tempfile.TemporaryDirectory() as parent:
+            paths, project_file = new_project_paths(parent, "Existing")
+            paths.create()
+            source = paths.root / "song.wav"
+            lyrics = paths.audio / "lyrics.txt"
+            subtitles = paths.output / "Existing.srt"
+            image = paths.root / "cover.png"
+            notes = paths.root / "story.md"
+            for path in (source, lyrics, subtitles, image, notes):
+                path.write_text(path.name, encoding="utf-8")
+            (paths.metadata / "Existing.srt").write_text("existing subtitles", encoding="utf-8")
+            nested = paths.root / "Other"
+            nested.mkdir()
+            (nested / "other.venice-video-project.json").write_text("{}", encoding="utf-8")
+            (nested / "song.wav").touch()
+            (paths.temporary / "scratch.wav").touch()
+            project_data = {"project_name": "Existing", "scenes": [{}], "audio_path": "song.wav",
+                            "starting_image_path": str(image), "music_video": {"lyrics_path": "audio/lyrics.txt",
+                            "srt_path": "video/output/Existing.srt"}, "custom": {"keep": True}}
+            project_file.write_text(json.dumps(project_data), encoding="utf-8")
+            candidates = misplaced_project_assets(paths, project_file)
+            self.assertEqual(candidates, {source: paths.audio, lyrics: paths.metadata, subtitles: paths.metadata,
+                                          image: paths.images, notes: paths.metadata})
+            del candidates[notes]
+            candidates[image] = paths.metadata
+            updated, moved, remaining = organize_project_document(paths, project_file, project_data, candidates)
+            self.assertEqual(remaining, [])
+            self.assertEqual(len(moved), 4)
+            self.assertTrue(notes.is_file())
+            self.assertTrue((nested / "song.wav").is_file())
+            self.assertTrue((paths.temporary / "scratch.wav").is_file())
+            self.assertEqual(updated["audio_path"], "audio/song.wav")
+            self.assertEqual(updated["starting_image_path"], "metadata/cover.png")
+            self.assertEqual(updated["music_video"]["lyrics_path"], "metadata/lyrics.txt")
+            self.assertEqual(updated["music_video"]["srt_path"], "metadata/Existing-2.srt")
+            self.assertEqual((paths.metadata / "Existing.srt").read_text(), "existing subtitles")
+            self.assertEqual(json.loads(project_file.read_text()), updated)
+            self.assertEqual(updated["custom"], project_data["custom"])
+            self.assertFalse(source.exists())
+
+    def test_failed_existing_project_save_keeps_originals(self):
+        """Rollback new copies and folders if publishing updated paths fails."""
+        with tempfile.TemporaryDirectory() as parent:
+            paths, project_file = new_project_paths(parent, "Existing")
+            paths.root.mkdir()
+            source = paths.root / "song.wav"
+            source.touch()
+            data = {"audio_path": "song.wav"}
+            project_file.write_text(json.dumps(data), encoding="utf-8")
+            with patch("modules.video_project.save_project", side_effect=OSError("Cannot save")):
+                with self.assertRaises(OSError):
+                    organize_project_document(paths, project_file, data, {source: paths.audio})
+            self.assertEqual(set(paths.root.iterdir()), {source, project_file})
+            self.assertEqual(json.loads(project_file.read_text()), data)
 
     def test_audio_duration_plan(self):
         cases = {

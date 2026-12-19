@@ -28,7 +28,43 @@ class ImageToVideoProjectTests(unittest.TestCase):
         """Generate one opening image, reuse it on resume, and refresh it after an edit."""
         self._verify_resume(supply_starting_image=False)
 
-    def _verify_resume(self, supply_starting_image):
+    def test_overlong_clips_are_trimmed_and_reused(self):
+        """Trim provider surplus footage and use the trimmed final frame on resume."""
+        self._verify_resume(supply_starting_image=True, overlong=True)
+
+    def test_longcat_prompt_preserves_authored_content_within_limit(self):
+        """Fit auto-generated continuity guidance into LongCat's queue prompt limit."""
+        script = Path(__file__).resolve().parents[1] / "venice-ai-video-project.py"
+        spec = importlib.util.spec_from_file_location("prompt_limit_project_app", script)
+        project = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(project)
+        model = project.video.VideoModelOption("longcat-distilled-image-to-video", "LongCat", durations=("5s",))
+        scene = project.Scene(1, 5, "a" * 899)
+        style = "s" * 1334
+        description = project.project_scene_prompt(style, scene, [], model.model_id, "image")
+        with tempfile.TemporaryDirectory() as directory:
+            paths = project.ProjectPaths(Path(directory))
+            worker = project.ProjectGenerationWorker(
+                "unused", [scene], [], style, paths, "Test", "", True, model, "image", "720p", None,
+                starting_image=str(paths.images / "opening.png"),
+            )
+            self.addCleanup(worker.session.close)
+            segment = project.video.Segment(scene.number, scene.duration_seconds, description)
+            original = project.video.VeniceVideoWorker.video_prompt_for_segment(worker, segment)
+            self.assertGreater(project.prompt_character_count(original), 2500)
+            worker.validate_pending_scenes([scene], {scene.number: description})
+            with patch.object(worker, "queue_video_segment") as queue:
+                worker.generate_video_segment(segment, paths.scenes / "scene.mp4", source_data_url="data:image/png;base64,test")
+            payload = queue.call_args.args[2]
+            self.assertLessEqual(project.prompt_character_count(payload["prompt"]), 2500)
+            self.assertIn(description, payload["prompt"])
+            self.assertIn("exact first frame", payload["prompt"])
+            with self.assertRaisesRegex(ValueError, "Scene 1:.*2,500"):
+                worker.validate_pending_scenes([scene], {scene.number: "x" * 2501})
+            model.constraints["prompt_character_limit"] = 3500
+            self.assertEqual(worker.video_prompt_for_segment(segment), original)
+
+    def _verify_resume(self, supply_starting_image, overlong=False):
         script = Path(__file__).resolve().parents[1] / "venice-ai-video-project.py"
         spec = importlib.util.spec_from_file_location("test_video_project_app", script)
         project = importlib.util.module_from_spec(spec)
@@ -45,16 +81,16 @@ class ImageToVideoProjectTests(unittest.TestCase):
             image.fill(0xFF000000)
             self.assertTrue(image.save(str(opening)))
             clip = root / "generated.mp4"
-            subprocess.run(
-                [
-                    "ffmpeg", "-loglevel", "error",
-                    "-f", "lavfi", "-i", "color=red:s=64x64:r=25:d=1.8",
-                    "-f", "lavfi", "-i", "color=blue:s=64x64:r=25:d=0.2",
-                    "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
-                    "-c:v", "mpeg4", "-pix_fmt", "yuv420p", str(clip),
-                ],
-                check=True,
-            )
+            command = ["ffmpeg", "-loglevel", "error",
+                       "-f", "lavfi", "-i", "color=red:s=64x64:r=25:d=1.8",
+                       "-f", "lavfi", "-i", "color=blue:s=64x64:r=25:d=0.2"]
+            if overlong:
+                command.extend(["-f", "lavfi", "-i", "color=green:s=64x64:r=25:d=1.2",
+                                "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0"])
+            else:
+                command.extend(["-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0"])
+            command.extend(["-c:v", "mpeg4", "-pix_fmt", "yuv420p", str(clip)])
+            subprocess.run(command, check=True)
 
             def run(expected_reuse, expected_submissions, quote_count, fail_scene=None, generate_opening=False):
                 worker = project.ProjectGenerationWorker(
@@ -103,6 +139,9 @@ class ImageToVideoProjectTests(unittest.TestCase):
                 self.assertEqual(len(submissions), len(expected_submissions))
                 self.assertEqual(len(quotes), quote_count)
                 self.assertEqual(len(image_requests), int(generate_opening))
+                if overlong:
+                    for _number, _path, _reused, duration in ready:
+                        self.assertAlmostEqual(duration, 2, delta=0.1)
                 if generate_opening:
                     request = image_requests[0]
                     self.assertIn(scenes[0].prompt, request["prompt"])
@@ -126,6 +165,10 @@ class ImageToVideoProjectTests(unittest.TestCase):
             interrupted = run([], [1, 2], 3, fail_scene=2, generate_opening=not supply_starting_image)
             self.assertEqual(list(interrupted), [1])
             self.assertEqual(list(paths.scenes.rglob("*.mp4")), [interrupted[1]])
+            if overlong:
+                # Simulate a completed download retained on disk after a failed local trim.
+                shutil.copyfile(clip, interrupted[1])
+                self.assertGreater(project.probe_video_duration(interrupted[1]), 3)
             completed = run([1], [2, 3], 2)
             run([1, 2, 3], [], 0)
             completed[2].unlink()

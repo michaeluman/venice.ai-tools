@@ -107,16 +107,15 @@ contains:
 tides-of-hate.venice-video-project.json
 audio/song.mp3
 audio/song-vocals.wav
-audio/lyrics.txt
 images/starting-image.png
 images/title.png
 video/scenes/tides-of-hate-scene-1.mp4
 video/scenes/tides-of-hate-scene-2.mp4
 video/scenes/image-to-video/
-video/output/tides-of-hate.srt
 video/output/tides-of-hate.mp4
 video/output/tides-of-hate-captioned.mp4
-metadata/
+metadata/lyrics.txt
+metadata/tides-of-hate.srt
 tmp/                                  # removed after each run
 ```
 
@@ -138,6 +137,8 @@ image request matches. The starting-image field stays blank in automatic mode.
 ### Soundtrack and automatic scene planning
 
 The soundtrack is optional. Use an MP3 or WAV file that FFprobe can read.
+Click the play icon beside the soundtrack path on the **Project** tab to listen
+to the selected audio file. Click the stop icon to stop playback.
 
 Scene planning uses the model's supported clip lengths up to the chosen maximum.
 For a model offering 10, 15, and 30 seconds with a maximum of 30 seconds:
@@ -289,9 +290,10 @@ For a video title, choose a Text-to-video model and a supported duration. It
 also uses the overall style as its prompt.
 
 When you open a saved project with an enabled title, the app reuses its title
-file or prepares the missing media in the background. The filename appears in
-**Render**, where **Preview Title Card** opens the still or video in your
-default viewer. After choosing **Generated still image** in **Render**, select
+file or prepares the missing media in the background. **Render** shows an inline
+preview of a selected or generated still image, preserving its aspect ratio.
+**Preview Title Card** opens the title still or video in your default viewer.
+After choosing **Generated still image** in **Render**, select
 **Generate Title Image** to prepare and preview it before the full render.
 **Start Generation** also prepares the title if needed.
 **Estimate Cost** includes an uncached title video and flags a generated still
@@ -329,7 +331,13 @@ the original imported song. When a title card is selected, automatic SRT cues
 are offset by its duration because the title precedes the song.
 
 In **Render**, select an installed font and size. A title caption is displayed
-for the title-card duration. Title captions and song subtitle burn-in require
+for the title-card duration. Press Enter in the title caption field, or type
+`\n`, to add another line. Choose **Title text position** to place the caption at
+the top left, top center, top right, center, bottom left, bottom center, or
+bottom right. The default is bottom center. For a still title, the local preview
+updates as you edit the caption, font, size, or position. Each line follows the
+selected horizontal alignment, and the position is saved with the project.
+Multiline song subtitle cues remain centered at the bottom. Title captions and song subtitle burn-in require
 an FFmpeg build with the libass `subtitles` filter. The base MP4 and sidecar
 song SRT remain available when a version with song subtitles is produced.
 
@@ -349,6 +357,17 @@ Select **File → Open Project…** to restore those fields. Character definitio
 embedded in the project; loaded scenes resolve character names against the
 separate shared character library. Keep that library and all referenced image
 and audio files available if you move a project to another machine.
+
+If the project has missing resource folders or recognized files outside their
+expected folders, the **Organize Project Files** dialog opens. Review the
+destination dropdown for each file, or select **Leave in place**. Audio belongs
+in `audio/`, images in `images/`, scene clips in `video/scenes/`, other videos in
+`video/output/`, and lyrics, subtitles, text, and JSON sidecars in `metadata/`.
+The organizer creates missing folders, preserves existing filenames with numeric
+suffixes when necessary, and updates the active project document's asset paths.
+It skips temporary files, hidden files, symbolic links, and nested projects.
+Choose **Skip** to open without organizing, or use **File → Organize Project Files…**
+at any time while editing. The `tmp/` folder is reserved for disposable render files.
 
 Immediately after loading a project, the application checks the expected scene
 MP4s in its saved output directory. Valid, correctly timed clips receive check
@@ -485,6 +504,17 @@ Edit the character and select its current image path, or remove the image from
 the character record. Loading a project does not copy or restore referenced
 files.
 
+### A video prompt exceeds the model's character limit
+
+The request combines the overall video style, character descriptions, scene
+prompt and automatic continuity guidance. The project uses the model's
+advertised character limit when available (including a 2,500-character limit
+for LongCat Distilled). The application shortens its automatic continuity
+guidance when necessary to fit the saved scene text. If the combined project
+prompt itself still exceeds the limit, the render estimate or generation
+preflight identifies the scene and character count. Shorten the overall video
+style, character descriptions or that scene's prompt and retry.
+
 ### The final video is shorter than the scene plan
 
 With a soundtrack, the final file runs for the soundtrack duration plus any
@@ -503,8 +533,11 @@ clips without audio.
 Read the final error in the status log. Common causes include a Venice API
 error, insufficient balance, a missing local file, an unsupported model
 constraint, a network timeout, or rejected face-media consent. Completed scene
-MP4s remain in the output directory, but the application does not resume from
-them automatically.
+MP4s remain in the scene directory and are reused when you select **Start
+Generation** again. If a provider returns extra footage beyond the scene's
+duration tolerance, the application trims the clip locally with FFmpeg. A
+completed download is retained if trimming fails or is cancelled, allowing a
+later render to retry the local trim without another generation request.
 
 ### The window will not close
 

@@ -10,11 +10,12 @@ import os
 import re
 import shutil
 import subprocess
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from modules.music_video import ProjectPaths, run_cancellable, stored_project_path
+from modules.music_video import ProjectPaths, resolve_project_path, run_cancellable, stored_project_path
 
 
 APP_DATA_DIR = Path.home() / ".local" / "share" / "venice-ai-video"
@@ -174,6 +175,32 @@ def scene_duration_matches(actual_seconds, expected_seconds, tolerance=SCENE_DUR
     return abs(float(actual_seconds) - float(expected_seconds)) <= float(tolerance)
 
 
+def trim_overlong_video(path, expected_seconds, cancel_event=None):
+    """Trim surplus footage atomically and retain the original file if trimming fails."""
+    path = Path(path)
+    expected = float(expected_seconds)
+    if not math.isfinite(expected) or expected <= 0:
+        raise ValueError("The planned video duration must be positive.")
+    actual = probe_video_duration(path)
+    if scene_duration_matches(actual, expected) or actual < expected:
+        return actual
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg was not found on PATH. Install FFmpeg before trimming video.")
+    with TemporaryDirectory(prefix="trim-", dir=path.parent) as directory:
+        trimmed = Path(directory) / "trimmed.mp4"
+        run_cancellable([
+            ffmpeg, "-nostdin", "-y", "-i", path, "-t", f"{expected:.6f}",
+            "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", trimmed,
+        ], cancel_event)
+        duration = probe_video_duration(trimmed)
+        if not scene_duration_matches(duration, expected):
+            raise RuntimeError(f"Trimmed clip is {duration:.2f}s; expected {expected:g}s: {path}")
+        trimmed.replace(path)
+    return duration
+
+
 def probe_video_dimensions(path):
     """Return the coded width and height of the first video stream."""
     ffprobe = shutil.which("ffprobe")
@@ -269,23 +296,155 @@ def loose_project_assets(paths):
         return {}
     assets = {}
     for source in sorted(paths.root.iterdir()):
-        if source.is_symlink() or not source.is_file():
+        if source.name.startswith(".") or source.is_symlink() or not source.is_file():
             continue
-        suffix = source.suffix.lower()
-        if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}:
-            destination = paths.images
-        elif suffix in {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".lrc"} or source.name.lower() == "lyrics.txt":
-            destination = paths.audio
-        elif re.search(r"-scene-\d+\.mp4$", source.name, re.IGNORECASE):
-            destination = paths.scenes
-        elif suffix in {".mp4", ".mov", ".webm", ".mkv", ".avi", ".srt", ".vtt"}:
-            destination = paths.output
-        elif suffix == ".json":
-            destination = paths.metadata
-        else:
-            continue
-        assets[source] = destination
+        destination = project_asset_directory(paths, source)
+        if destination is not None:
+            assets[source] = destination
     return assets
+
+
+def project_asset_directory(paths, source):
+    """Suggest the canonical persistent folder for a recognized project file."""
+    suffix = source.suffix.lower()
+    if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}:
+        return paths.images
+    if suffix in {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".aiff", ".aif"}:
+        return paths.audio
+    if suffix in {".mp4", ".mov", ".webm", ".mkv", ".avi"}:
+        if (source.is_relative_to(paths.scenes)
+                or re.search(r"(?:^|-)scene-\d+(?:-[a-f0-9]+)?\.mp4$", source.name, re.IGNORECASE)
+                or re.search(r"-title-[a-f0-9]+\.mp4$", source.name, re.IGNORECASE)):
+            return paths.scenes
+        return paths.output
+    if suffix in {".txt", ".md", ".markdown", ".lrc", ".srt", ".vtt", ".ass", ".ssa", ".json", ".csv"}:
+        if suffix != ".json" or not _is_project_document(source):
+            return paths.metadata
+    return None
+
+
+def misplaced_project_assets(paths, project_file):
+    """Find recognized resources outside their expected persistent folders."""
+    assets = {}
+    for folder, subdirs, filenames in os.walk(paths.root):
+        directory = Path(folder)
+        subdirs[:] = sorted(name for name in subdirs if not name.startswith(".")
+                            and not (directory / name).is_symlink()
+                            and directory / name != paths.temporary)
+        if directory != paths.root and any(_is_project_document(directory / name)
+                                           for name in filenames if name.lower().endswith(".json")):
+            # A nested project owns its own resources.
+            subdirs.clear()
+            continue
+        for name in sorted(filenames):
+            source = directory / name
+            if name.startswith(".") or source == project_file or source.is_symlink() or not source.is_file():
+                continue
+            destination = project_asset_directory(paths, source)
+            if destination is not None and not source.is_relative_to(destination):
+                assets[source] = destination
+    return assets
+
+
+def remap_project_assets(data, paths, project_file, moved):
+    """Return a project document with resource references updated, preserving its version."""
+    updated = deepcopy(data)
+    version = int(updated.get("version", 1))
+    base = paths.root if version >= 2 else project_file.parent
+    music = updated.get("music_video", {})
+    fields = [(updated, "audio_path"), (updated, "starting_image_path")]
+    if isinstance(music, dict):
+        fields.extend((music, key) for key in ("lyrics_path", "vocals_path", "srt_path",
+                                                "title_image_path", "title_video_path"))
+    for owner, key in fields:
+        if owner.get(key):
+            source = Path(resolve_project_path(owner[key], paths.root, project_file, version))
+            if source in moved:
+                owner[key] = stored_project_path(moved[source], base)
+    # Older documents could omit the SRT path and rely on a conventional name.
+    if isinstance(music, dict) and not music.get("srt_path"):
+        try:
+            filename = f"{project_slug(updated.get('project_name', ''))}.srt"
+        except ValueError:
+            pass
+        else:
+            for source in (paths.output / filename, paths.root / filename):
+                if source in moved:
+                    updated.setdefault("music_video", {})["srt_path"] = stored_project_path(moved[source], base)
+                    break
+    if isinstance(music, dict) and music.get("lyrics_text") and not music.get("lyrics_path"):
+        for source in (paths.audio / "lyrics.txt", paths.root / "lyrics.txt"):
+            if source in moved:
+                music["lyrics_path"] = stored_project_path(moved[source], base)
+                break
+    return updated
+
+
+def organize_project_document(paths, project_file, data, destinations):
+    """Create the project layout and safely relocate selected resources and references."""
+    created_dirs, installed = [], []
+    moved, original_versions = {}, {}
+    try:
+        _create_project_directories(paths, created_dirs)
+        candidates = misplaced_project_assets(paths, project_file)
+        for source, directory in destinations.items():
+            if source not in candidates or directory not in paths.resource_directories:
+                raise ValueError(f"The selected resource or destination is unavailable:\n{source}")
+            if source.parent == directory:
+                continue
+            original_versions[source] = _asset_version(source)
+            destination = _install_project_asset(source, directory, link=True)
+            installed.append(destination)
+            moved[source] = destination
+        updated = remap_project_assets(data, paths, project_file, moved)
+        if json.loads(project_file.read_text(encoding="utf-8")) != data:
+            raise RuntimeError("The project changed on disk. Reopen it before organizing.")
+        if updated != data:
+            save_project(project_file, updated)
+    except BaseException:
+        _rollback_project_assets(installed, created_dirs)
+        raise
+    remaining = _remove_original_assets(moved, original_versions)
+    return updated, moved, remaining
+
+
+def _create_project_directories(paths, created_dirs):
+    """Create project directories in parent-first order for rollback."""
+    for directory in (paths.root, paths.scenes.parent, *paths.resource_directories, paths.temporary):
+        if directory.is_symlink():
+            raise ValueError(f"Project directories cannot be symbolic links:\n{directory}")
+        if not directory.is_dir():
+            try:
+                directory.mkdir()
+            except FileExistsError:
+                if not directory.is_dir():
+                    raise
+            else:
+                created_dirs.append(directory)
+
+
+def _rollback_project_assets(installed, created_dirs):
+    """Remove newly installed copies and empty directories following a failure."""
+    for resource in reversed(installed):
+        resource.unlink(missing_ok=True)
+    for directory in reversed(created_dirs):
+        if not any(directory.iterdir()):
+            directory.rmdir()
+
+
+def _remove_original_assets(sources, original_versions):
+    """Remove originals only after the destination files have been published."""
+    remaining = []
+    for source, version in original_versions.items():
+        destination = sources[source]
+        try:
+            if source != destination and destination.is_file() and _asset_version(source) == version:
+                source.unlink()
+            else:
+                remaining.append(source)
+        except OSError:
+            remaining.append(source)
+    return remaining
 
 
 def _install_project_asset(source, directory, *, link=False):
@@ -334,24 +493,12 @@ def _asset_version(path):
 
 def create_project_document(paths, project_file, data, *, organize_assets=False):
     """Create folders, install media, and publish a new project without replacing an existing project."""
-    locations = (paths.root, paths.audio, paths.images, paths.scenes.parent,
-                 paths.scenes, paths.output, paths.temporary, paths.metadata)
     created_dirs = []
     installed = []
     sources = {}
     original_versions = {}
     try:
-        for directory in locations:
-            if directory.is_symlink():
-                raise ValueError(f"Project directories cannot be symbolic links:\n{directory}")
-            if not directory.is_dir():
-                try:
-                    directory.mkdir()
-                except FileExistsError:
-                    if not directory.is_dir():
-                        raise
-                else:
-                    created_dirs.append(directory)
+        _create_project_directories(paths, created_dirs)
         if organize_assets:
             for source, directory in loose_project_assets(paths).items():
                 original_versions[source] = _asset_version(source)
@@ -387,24 +534,9 @@ def create_project_document(paths, project_file, data, *, organize_assets=False)
             finally:
                 temporary_path.unlink()
     except BaseException:
-        for resource in reversed(installed):
-            resource.unlink(missing_ok=True)
-        for directory in reversed(created_dirs):
-            if not any(directory.iterdir()):
-                directory.rmdir()
+        _rollback_project_assets(installed, created_dirs)
         raise
-
-    remaining = []
-    for source, version in original_versions.items():
-        destination = sources[source]
-        try:
-            if source != destination and destination.is_file() and _asset_version(source) == version:
-                source.unlink()
-            else:
-                remaining.append(source)
-        except OSError:
-            remaining.append(source)
-    return remaining
+    return _remove_original_assets(sources, original_versions)
 
 
 def build_scene_prompt(overall_style, scene, characters, model_id, *, include_reference_images=True):
