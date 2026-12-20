@@ -14,16 +14,17 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
-    QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from modules.audio_post_processing import (
-    AudioProject, AudioTrack, TrackSettings, build_waveforms, create_project, export_stems, render_mix,
+    AUDIO_EXTENSIONS, AudioProject, AudioTrack, TrackSettings, build_waveforms, create_project, export_stems,
+    import_recordings, render_mix,
     render_track, separate_project,
 )
-from modules.audio_timeline import SAMPLE_RATE, TimelineEdit
+from modules.audio_timeline import PRIMARY_RECORDING, SAMPLE_RATE, TimelineEdit
 from modules.audio_timeline_gui import AudioTimelineWidget
 from modules.music_video import OperationCancelled
 from modules.qt_theme import theme_palette
@@ -86,6 +87,7 @@ class AudioPostProcessingWindow(QMainWindow):
         self._playback_offset = 0
         self._ignore_position = False
         self._selection_playback = False
+        self._mixer_indices = []
 
         self.setWindowTitle("Audio Post-Processing")
         self.resize(1320, 900)
@@ -109,13 +111,15 @@ class AudioPostProcessingWindow(QMainWindow):
         layout.setSpacing(12)
 
         project_bar = QHBoxLayout()
-        self.new_button = QPushButton("New from WAV…")
+        self.new_button = QPushButton("New from audio…")
+        self.import_button = QPushButton("Import audio tracks…")
         self.open_button = QPushButton("Open project…")
         self.save_button = QPushButton("Save project")
         self.new_button.clicked.connect(self._new_project)
+        self.import_button.clicked.connect(self._import_audio)
         self.open_button.clicked.connect(self._open_project)
         self.save_button.clicked.connect(self._save_project)
-        for button in (self.new_button, self.open_button, self.save_button):
+        for button in (self.new_button, self.open_button, self.import_button, self.save_button):
             project_bar.addWidget(button)
         project_bar.addStretch()
         self.project_label = QLabel("No project open")
@@ -123,8 +127,16 @@ class AudioPostProcessingWindow(QMainWindow):
         project_bar.addWidget(self.project_label, 1)
         layout.addLayout(project_bar)
 
-        separation = QGroupBox("Source separation")
+        separation = QGroupBox("Recording and source separation")
         separation_layout = QHBoxLayout(separation)
+        self.recording_combo = QComboBox()
+        self.recording_combo.setMinimumWidth(145)
+        self.recording_combo.currentIndexChanged.connect(self._recording_changed)
+        self.position_label = QLabel("Start 0.000 s")
+        self.position_button = QPushButton("Position…")
+        self.position_button.clicked.connect(self._position_recording)
+        self.at_playhead_button = QPushButton("Move to playhead")
+        self.at_playhead_button.clicked.connect(lambda: self._move_recording(self._cursor_frame))
         self.model_combo = QComboBox()
         self.model_combo.addItem("4 stems · vocals, drums, bass, other", "htdemucs")
         self.model_combo.addItem("6 stems · adds guitar and piano", "htdemucs_6s")
@@ -132,7 +144,11 @@ class AudioPostProcessingWindow(QMainWindow):
         self.separate_button.clicked.connect(self._separate)
         self.source_folder_button = QPushButton("Open raw audio folder")
         self.source_folder_button.clicked.connect(self._open_source_folder)
-        separation_layout.addWidget(QLabel("Demucs model"))
+        separation_layout.addWidget(QLabel("Recording"))
+        separation_layout.addWidget(self.recording_combo, 1)
+        separation_layout.addWidget(self.position_label)
+        separation_layout.addWidget(self.position_button)
+        separation_layout.addWidget(self.at_playhead_button)
         separation_layout.addWidget(self.model_combo, 1)
         separation_layout.addWidget(self.separate_button)
         separation_layout.addWidget(self.source_folder_button)
@@ -226,7 +242,7 @@ class AudioPostProcessingWindow(QMainWindow):
         transport = QGroupBox("Listen and compare")
         transport_layout = QVBoxLayout(transport)
         playback_buttons = QHBoxLayout()
-        self.original_button = QPushButton("Play original")
+        self.original_button = QPushButton("Play recording source")
         self.mix_button = QPushButton("Render && play mix")
         self.pause_button = QPushButton("Play / Pause")
         self.stop_button = QPushButton("Stop")
@@ -284,7 +300,7 @@ class AudioPostProcessingWindow(QMainWindow):
         ready = self.project is not None and idle
         for widget in (self.new_button, self.open_button):
             widget.setEnabled(idle)
-        for widget in (self.save_button, self.model_combo, self.separate_button,
+        for widget in (self.save_button, self.import_button, self.recording_combo, self.model_combo, self.separate_button,
                        self.source_folder_button, self.table, self.master,
                        self.original_button, self.mix_button, self.export_stems_button,
                        self.export_mix_button):
@@ -298,6 +314,8 @@ class AudioPostProcessingWindow(QMainWindow):
         self.timeline.refresh_controls()
         self.pause_button.setEnabled(ready)
         self.stop_button.setEnabled(ready)
+        self.position_button.setEnabled(ready and self.timeline.ready)
+        self.at_playhead_button.setEnabled(ready and self.timeline.ready)
 
     def _project_changed(self):
         self.dirty = True
@@ -309,31 +327,98 @@ class AudioPostProcessingWindow(QMainWindow):
             self.project_label.setText(f"{self.project.root.name}{mark}")
             self.project_label.setToolTip(str(self.project.project_file))
 
-    def _apply_project(self, project):
+    def _apply_project(self, project, *, keep_position=False, selected_recording=None):
+        position = self._cursor_frame if keep_position else 0
         self._clear_playback()
         self.playback_label.setText("Ready")
         self.project = project
+        self._source_frames = 0
         self.dirty = False
         self._display_project()
         self.model_combo.setCurrentIndex(self.model_combo.findData(project.model))
         with QSignalBlocker(self.master):
             self.master.setValue(project.master_gain)
+        self._populate_recordings(selected_recording)
+        if selected_recording:
+            record = project.recording(selected_recording)
+            self.timeline.selected_name = record.lane_name
+        else:
+            self.timeline.selected_name = ""
         self._populate_tracks()
-        self._source_frames = 0
-        self._cursor_frame = 0
+        if selected_recording:
+            self.timeline.selected_name = project.recording(selected_recording).lane_name
+            self.recording_combo.setCurrentIndex(self.recording_combo.findData(selected_recording))
+        self._cursor_frame = position
         self.seek.setRange(0, 0)
         self.time_label.setText("0:00.000 / 0:00.000")
-        self.timeline.selected_name = ""
-        self.timeline.cursor = 0
+        self.timeline.cursor = position
         self.timeline.selection = None
         self._queue_waveforms(reset=True)
         self._refresh_controls()
 
+    def _populate_recordings(self, selected=None):
+        selected = selected or self.recording_combo.currentData()
+        with QSignalBlocker(self.recording_combo):
+            self.recording_combo.clear()
+            for record in self.project.active_recordings:
+                self.recording_combo.addItem(record.name, record.id)
+            index = self.recording_combo.findData(selected)
+            self.recording_combo.setCurrentIndex(max(0, index))
+        self._recording_changed()
+
+    def _recording_changed(self, *_):
+        if self.project and self.recording_combo.currentData():
+            record = self.project.recording(self.recording_combo.currentData())
+            if record.model:
+                self.model_combo.setCurrentIndex(self.model_combo.findData(record.model))
+            self._update_recording_position()
+
+    def _update_recording_position(self):
+        if self.project and self._source_frames and self.recording_combo.currentData():
+            bounds = self.project.timeline.recording_bounds(self.recording_combo.currentData(),
+                                                            self._source_frames)
+            self.position_label.setText(f"Start {bounds[0] / SAMPLE_RATE:.3f} s" if bounds else "Not placed")
+        else:
+            self.position_label.setText("Start —")
+
+    def _position_recording(self):
+        if not self.timeline.ready or self.worker:
+            return
+        bounds = self.project.timeline.recording_bounds(self.recording_combo.currentData(), self._source_frames)
+        if not bounds or bounds[0] == bounds[1]:
+            self.status.setText("The recording has no remaining audio to position.")
+            return
+        seconds, accepted = QInputDialog.getDouble(
+            self, "Position recording", "Start time (seconds)", bounds[0] / SAMPLE_RATE,
+            0, max(86400, self.timeline.frames / SAMPLE_RATE), 3,
+        )
+        if accepted:
+            self._move_recording(round(seconds * SAMPLE_RATE))
+
+    def _move_recording(self, position):
+        if not self.timeline.ready or self.worker:
+            return
+        try:
+            history = self.project.timeline.move_recording(self.recording_combo.currentData(),
+                                                          position, self._source_frames)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        if history != self.project.timeline:
+            self._cursor_frame = position
+            self.timeline.selection = None
+            self._change_history(history)
+
     def _populate_tracks(self):
+        selected = self.timeline.selected_name
+        names = {track.name for track in self.project.mixer_tracks}
+        self._mixer_indices = [index for index, track in enumerate(self.project.tracks)
+                               if track.name in names]
         with QSignalBlocker(self.table):
             self.table.clearContents()
-            self.table.setRowCount(len(self.project.tracks))
-            for row, track in enumerate(self.project.tracks):
+            self.table.setRowCount(len(self._mixer_indices))
+            for row, index in enumerate(self._mixer_indices):
+                track = self.project.tracks[index]
                 self.table.setItem(row, 0, QTableWidgetItem(track.name))
                 for column, key in ((1, "gain"), (2, "pan")):
                     widget = _spin(-60, 24) if key == "gain" else _spin(-100, 100)
@@ -346,17 +431,25 @@ class AudioPostProcessingWindow(QMainWindow):
                     widget.setChecked(getattr(track.settings, key))
                     widget.toggled.connect(partial(self._track_changed, row, key))
                     self.table.setCellWidget(row, column, widget)
-            self.table.setCurrentCell(0, 0)
+            row = next((row for row, index in enumerate(self._mixer_indices)
+                        if self.project.tracks[index].name == selected), None)
+            if row is None:
+                recording_id = self.recording_combo.currentData()
+                row = next((row for row, index in enumerate(self._mixer_indices)
+                            if self.project.tracks[index].recording_id == recording_id), 0)
+            self.table.setCurrentCell(row, 0)
         self._select_track()
 
     def _select_track(self, *_):
         row = self.table.currentRow()
-        if self.project is None or not 0 <= row < len(self.project.tracks):
+        if self.project is None or not 0 <= row < len(self._mixer_indices):
             self.effect_track.setText("Select a mixer track")
             self._refresh_controls()
             return
-        track = self.project.tracks[row]
+        track = self.project.tracks[self._mixer_indices[row]]
         self.timeline.select_track(track.name)
+        if self.tabs.currentIndex() == 1:
+            self.recording_combo.setCurrentIndex(self.recording_combo.findData(track.recording_id))
         self.effect_track.setText(track.name)
         blockers = [QSignalBlocker(widget) for widget in self.effect_widgets.values()]
         try:
@@ -381,10 +474,11 @@ class AudioPostProcessingWindow(QMainWindow):
         lowpass.setMinimum(max(20, highpass.value() + 1))
 
     def _track_changed(self, row, key, value):
-        track = self.project.tracks[row]
+        index = self._mixer_indices[row]
+        track = self.project.tracks[index]
         settings = replace(track.settings, **{key: value})
-        self.project.tracks[row] = replace(track, settings=settings)
-        self.timeline.update_track_settings(self.project.tracks[row])
+        self.project.tracks[index] = replace(track, settings=settings)
+        self.timeline.update_track_settings(self.project.tracks[index])
         self._project_changed()
 
     def _effect_changed(self, key, value):
@@ -396,12 +490,12 @@ class AudioPostProcessingWindow(QMainWindow):
             self._update_cutoff_ranges()
 
     def _reset_effects(self):
-        row = self.table.currentRow()
-        track = self.project.tracks[row]
+        index = self._mixer_indices[self.table.currentRow()]
+        track = self.project.tracks[index]
         previous = track.settings
         settings = TrackSettings(gain=previous.gain, pan=previous.pan,
                                  mute=previous.mute, solo=previous.solo)
-        self.project.tracks[row] = replace(track, settings=settings)
+        self.project.tracks[index] = replace(track, settings=settings)
         self._select_track()
         self._project_changed()
 
@@ -438,15 +532,35 @@ class AudioPostProcessingWindow(QMainWindow):
     def _new_project(self):
         if not self._confirm_leave():
             return
-        source, _ = QFileDialog.getOpenFileName(self, "Choose source WAV", "", "WAV audio (*.wav *.WAV)")
-        if not source:
+        sources, _ = QFileDialog.getOpenFileNames(self, "Choose audio recordings", "", self._audio_filter())
+        if not sources:
             return
         parent = QFileDialog.getExistingDirectory(self, "Choose parent folder for audio project",
-                                                   str(Path(source).parent))
+                                                   str(Path(sources[0]).parent))
         if parent:
-            self._start_job("Importing original audio…",
-                            lambda cancel: create_project(source, parent, cancel),
+            self._start_job("Importing audio recordings…",
+                            lambda cancel: create_project(sources[0], parent, cancel, additional_sources=sources[1:]),
                             self._new_project_ready)
+
+    @staticmethod
+    def _audio_filter():
+        extensions = " ".join(f"*{suffix} *{suffix.upper()}" for suffix in sorted(AUDIO_EXTENSIONS))
+        return f"Audio files ({extensions})"
+
+    def _import_audio(self):
+        sources, _ = QFileDialog.getOpenFileNames(self, "Import audio tracks", "", self._audio_filter())
+        if not sources:
+            return
+        seconds, accepted = QInputDialog.getDouble(
+            self, "Place imported recordings", "Start time (seconds)", self._cursor_frame / SAMPLE_RATE,
+            0, max(86400, self.timeline.frames / SAMPLE_RATE), 3,
+        )
+        if accepted:
+            position = round(seconds * SAMPLE_RATE)
+            self._start_job("Importing audio recordings…",
+                            lambda cancel: import_recordings(self.project, sources, position, cancel),
+                            lambda project: self._apply_project(project, keep_position=True,
+                                                                selected_recording=project.active_recordings[-1].id))
 
     def _new_project_ready(self, project):
         self._apply_project(project)
@@ -465,18 +579,21 @@ class AudioPostProcessingWindow(QMainWindow):
 
     def _separate(self):
         model = self.model_combo.currentData()
+        recording_id = self.recording_combo.currentData()
         self._start_job("Separating audio with Demucs… First use may download model weights.",
-                        lambda cancel: separate_project(self.project, model, cancel),
-                        self._stems_ready)
+                        lambda cancel: separate_project(self.project, model, cancel, recording_id=recording_id),
+                        lambda project: self._stems_ready(project, recording_id))
 
-    def _stems_ready(self, project):
-        self._apply_project(project)
-        self.status.setText(f"Extracted {len(project.tracks)} tracks. Select a track to enhance its sound.")
+    def _stems_ready(self, project, recording_id):
+        self._apply_project(project, keep_position=True, selected_recording=recording_id)
+        self.status.setText(f"Extracted stems for {project.recording(recording_id).name}.")
 
     def _open_source_folder(self):
         from PySide6.QtGui import QDesktopServices
 
-        target = self.project.tracks[0].path.parent
+        record = self.project.recording(self.recording_combo.currentData())
+        tracks = [track for track in self.project.mixer_tracks if track.recording_id == record.id]
+        target = tracks[0].path.parent if tracks else record.path.parent
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def _start_job(self, text, operation, on_success):
@@ -557,18 +674,24 @@ class AudioPostProcessingWindow(QMainWindow):
         self._cached_waveforms = data
         self.seek.setMaximum(round(length * 1000 / SAMPLE_RATE))
         self._set_cursor(self._cursor_frame)
+        self._update_recording_position()
         self.status.setText("Waveforms ready. Select a range or click to seek.")
 
     def _timeline_track_selected(self, name):
         if self.project:
-            for row, track in enumerate(self.project.tracks):
+            lane = next((track for track in self.project.timeline_tracks if track.name == name), None)
+            if lane:
+                self.recording_combo.setCurrentIndex(self.recording_combo.findData(lane.recording_id))
+            for row, index in enumerate(self._mixer_indices):
+                track = self.project.tracks[index]
                 if track.name == name:
                     if row != self.table.currentRow():
                         self.table.setCurrentCell(row, 0)
                     return
 
     def _timeline_track_changed(self, name, key, value):
-        for row, track in enumerate(self.project.tracks):
+        for row, index in enumerate(self._mixer_indices):
+            track = self.project.tracks[index]
             if track.name == name:
                 column = 3 if key == "mute" else 4
                 self.table.cellWidget(row, column).setChecked(value)
@@ -583,9 +706,14 @@ class AudioPostProcessingWindow(QMainWindow):
             start, end = self.timeline.selection
         else:
             return
-        track = None if self.timeline.scope.currentData() else self.timeline.selected_name
+        scope = self.timeline.scope.currentData()
+        track = self.timeline.selected_name if scope is False else None
+        recording = None
+        if scope == "recording":
+            lane = next(item for item in self.project.timeline_tracks if item.name == self.timeline.selected_name)
+            recording = lane.recording_id
         try:
-            edit = TimelineEdit(kind, start, end, track)
+            edit = TimelineEdit(kind, start, end, track, recording)
             history = self.project.timeline.append(edit, self._source_frames)
         except ValueError as exc:
             self.status.setText(str(exc))
@@ -593,7 +721,7 @@ class AudioPostProcessingWindow(QMainWindow):
         if kind == "cut":
             self._cursor_frame = start
             self.timeline.selection = None
-        elif kind == "trim" and track is None:
+        elif kind == "trim" and track is None and recording is None:
             self._cursor_frame = 0
             self.timeline.selection = None
         self._change_history(history)
@@ -611,7 +739,11 @@ class AudioPostProcessingWindow(QMainWindow):
     def _change_history(self, history):
         self._clear_playback()
         self.playback_label.setText("Ready")
+        before = {record.id for record in self.project.active_recordings}
         self.project.timeline = history
+        if before != {record.id for record in self.project.active_recordings}:
+            self._populate_recordings()
+            self._populate_tracks()
         self._project_changed()
         self._queue_waveforms()
 
@@ -621,11 +753,12 @@ class AudioPostProcessingWindow(QMainWindow):
 
     def _preview_original(self):
         position = self._cursor_frame
-        if not self.project.timeline.active:
-            self._play(self.project.source, "Original", position)
+        record = self.project.recording(self.recording_combo.currentData())
+        if not self.project.timeline.active and record.id == PRIMARY_RECORDING:
+            self._play(record.path, record.lane_name, position)
             return
-        track = AudioTrack("Original", self.project.source)
-        self._render_preview("Original", position, track, enhancements=False)
+        track = AudioTrack(record.lane_name, record.path, recording_id=record.id)
+        self._render_preview(record.lane_name, position, track, enhancements=False)
 
     def _preview_mix(self):
         self._render_preview("Remix", self._cursor_frame)
@@ -633,12 +766,13 @@ class AudioPostProcessingWindow(QMainWindow):
     def _preview_track(self):
         if self.tabs.currentWidget() == self.timeline and self.timeline.ready:
             name = self.timeline.selected_name
-            track = next((track for track in self.project.tracks if track.name == name), None)
+            track = next((track for track in self.project.mixer_tracks if track.name == name), None)
             if track is None:
-                self._preview_original()
+                lane = next(item for item in self.project.timeline_tracks if item.name == name)
+                self._render_preview(lane.name, self._cursor_frame, lane, enhancements=False)
                 return
         else:
-            track = self.project.tracks[self.table.currentRow()]
+            track = self.project.tracks[self._mixer_indices[self.table.currentRow()]]
         self._render_preview(track.name, self._cursor_frame, track)
 
     def _render_preview(self, label, position, track=None, *, frame_range=None, enhancements=True):
@@ -658,11 +792,13 @@ class AudioPostProcessingWindow(QMainWindow):
         if target == "mix":
             return "Remix", None, True
         if target == "original":
-            return "Original", AudioTrack("Original", self.project.source), False
+            record = self.project.recording(self.recording_combo.currentData())
+            return record.lane_name, AudioTrack(record.lane_name, record.path, recording_id=record.id), False
         name = self.timeline.selected_name
-        track = next((track for track in self.project.tracks if track.name == name), None)
+        track = next((track for track in self.project.mixer_tracks if track.name == name), None)
         if track is None:
-            return "Original", AudioTrack("Original", self.project.source), False
+            lane = next(track for track in self.project.timeline_tracks if track.name == name)
+            return lane.name, lane, False
         return track.name, track, True
 
     def _play_selection(self):

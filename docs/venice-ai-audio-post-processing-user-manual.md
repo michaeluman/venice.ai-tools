@@ -1,14 +1,14 @@
 # Audio Post-Processing User Manual
 
 Audio Post-Processing is a local desktop waveform editing, mixing and enhancement app for
-human-recorded demos and AI-generated WAV tracks. Prepare a cleaner recording,
-bring forward a vocalist, balance instruments, or make your own remix. The
-original WAV is copied into a portable project and retained along with the
-extracted source stems.
+human-recorded demos, generated songs and multitrack productions. Prepare cleaner
+recordings, combine vocals and backing tracks, balance instruments, or make a
+remix. Each imported recording is retained in a portable project along with
+its extracted stems and timeline position.
 
 ![Audio Post-Processing timeline](../images/audio-post-processing/timeline.png)
 
-*Example six-stem timeline with synthetic local audio and a silenced vocal passage.*
+*Example timeline with four separated stereo stems and a second recording positioned at three seconds.*
 
 ## Installation and launch
 
@@ -29,17 +29,45 @@ can perform separation, although a compatible GPU can speed up the process.
 
 ## Create a project
 
-1. Select **New from WAV…** and choose a recorded or generated WAV file.
+1. Select **New from audio…** and choose one or multiple audio files.
 2. Choose the parent folder for the new project. The application creates a
-   uniquely named folder and copies the selected WAV into it.
-3. Select **Play original** to audition the recording. Use the playback slider
+   uniquely named folder and imports the recordings, initially positioned at
+   zero seconds.
+3. Choose a recording from the **Recording** selector and select
+   **Play recording source** to audition it. Use the playback slider
    to seek, and adjust **Playback volume** for comfortable listening.
-4. The timeline and mixer initially contain a single Original track, which can
-   be edited, enhanced and exported directly.
+4. The timeline and mixer contain a track for each recording. The first source
+   is named Original within its recording group.
+
+The importer accepts WAV, MP3, FLAC, M4A, AAC, Ogg, Opus, AIFF and WMA files
+supported by the installed FFmpeg. WAV source files are copied directly. Other
+formats are retained in the project and decoded to 44.1 kHz stereo WAV for
+processing. Mono recordings are converted to stereo during processing.
+
+## Import and position recordings
+
+- Select **Import audio tracks…** in an open project and choose one or more
+  recordings. Enter a start time in seconds (the current playhead is the
+  default). Each imported file becomes a new track at that position.
+- Select a recording in the **Recording** selector or click one of its timeline
+  lanes. The current recording start appears next to the selector.
+- Choose **Position…** to enter a new absolute start time, or click **Move to
+  playhead** to place the recording at the current playback cursor.
+- A recording and its extracted stems move together, retaining their edited
+  audio and synchronization. Moving a recording later can extend the timeline.
+  Moving it earlier retains the current timeline duration, which can be
+  shortened using an all-track trim.
+- Imports and moves are included in the undo and redo history. Undoing an import
+  hides that recording from the timeline and mix, while the retained asset
+  remains available to redo. Recordings imported after cuts are placed on the
+  already-edited timeline.
 
 ## Extract instruments and vocals
 
-Choose a model in **Source separation**, then select **Extract stems**.
+Choose the recording and model in **Recording and source separation**, then
+select **Extract stems**. Repeat for any other recording you want to separate.
+The source reference stays visible, and that recording's mixer lane is replaced
+by its own stem tracks. Other recordings retain their existing tracks.
 
 | Model | Resulting tracks |
 | --- | --- |
@@ -56,15 +84,17 @@ Wait for processing to finish. **Cancel** stops the current operation.
 **Open raw audio folder** opens the folder containing the current stems, or
 the original audio folder before separation. Extracting again keeps the prior
 stem files in their own folder and carries forward mixer settings for track
-names that match. Shared timeline edits are retained, and stem-specific edits
-apply to matching stem names. Extraction always uses the original source WAV.
+names that match within the recording. Shared and recording-scoped timeline
+edits are retained, and stem-specific edits apply to matching stem names.
+Extraction uses the selected recording's source WAV.
 
 ## Edit the timeline
 
-Open **Timeline** to see the original and all extracted stems on a shared time
-axis. The waveform shows the combined stereo peak envelope of each lane with
-timeline edits applied. Colors distinguish the stems. Gain, EQ and other mixer
-effects are heard in rendered previews.
+Open **Timeline** to see all recordings and their extracted stems grouped on a
+shared time axis. **Stereo L/R** shows independent left and right waveform
+envelopes, with the left channel above the right. Clear it for a combined view.
+Waveforms display the timeline edits. Gain, EQ and other mixer effects are heard
+in rendered previews. Editing operations apply to both channels.
 
 - Click a waveform to seek. Click its track name to select the track. The
   selected lane's name is highlighted, and its mute and solo controls are linked
@@ -73,23 +103,24 @@ effects are heard in rendered previews.
   adjust it. Enter seconds in **Start (s)** and **End (s)** for precise selection.
 - Use the mouse wheel or **Zoom +** and **Zoom −** to zoom. Middle-drag to pan
   across time. **Fit all** and **Fit selection** zoom to the corresponding range.
-- Choose **Mix**, **Selected track**, or **Original** as the selection playback
+- Choose **Mix**, **Selected track**, or **Recording source** as the selection playback
   and export target. Select **Play selection** to audition the range. Enable
   **Loop** to repeat the rendered range. **Export selection…** saves just that
   audio to a WAV.
 
-Choose **Edit scope** before applying an operation. **All tracks** includes the
-source reference and all stems. **Selected track** applies an operation to the
-highlighted lane. After separation, the Original lane is a source reference;
-editing it independently affects only that reference. Use All tracks for edits
-that should also apply to stems extracted later.
+Choose **Edit scope** before applying an operation. **All tracks** includes
+every current recording, source reference and stem. **Selected track** applies
+an operation to the highlighted lane. **Selected recording** applies it to
+the highlighted lane's whole recording group, including stems extracted later.
+After separation, editing a source reference independently affects only that
+reference.
 
 | Tool | Behavior |
 | --- | --- |
 | Split | Adds a segment boundary at the playhead. Double-click a segment to select the range between its boundaries. |
 | Silence | Sets the selected range to silence while keeping its duration and alignment. |
 | Ripple cut | Removes the selected range and closes the gap across all tracks. Available in All tracks scope. |
-| Trim | In All tracks scope, retains only the selected range. In Selected track scope, silences the audio outside the range while retaining synchronization. |
+| Trim | In All tracks scope, retains only the selected range. In track or recording scope, silences the audio outside the range while retaining synchronization. |
 | Fade in / Fade out | Applies a linear fade across the selected time range. |
 | Undo / Redo | Steps through the timeline's edit history. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes. |
 
@@ -133,10 +164,10 @@ unprocessed recording. Gain and EQ are independent per track.
 
 ## Audition and export
 
-- **Play original** auditions the source reference at the current playhead.
-  Shared timeline edits and Original-specific edits are included when present.
+- **Play recording source** auditions the selected recording's reference at the
+  current playhead, including relevant timeline edits and positioning.
 - **Render & play mix** renders and plays the current mixer settings. Use it
-  again after changing controls. Original and mix playback use the previous
+  again after changing controls. Source and mix playback use the previous
   playback position when switching.
 - **Preview selected track** renders the selected timeline or mixer track's effects, including
   its gain and balance. It is previewed separately from the rest of the mix.
@@ -155,10 +186,12 @@ avoid sample clipping. Each individual stem export is peak-protected separately.
 
 ## Save and reopen
 
-Select **Save project** to write mixer settings and timeline edit history to `project.json`. Use
-**Open project…** to reopen that file. The original audio, stem files and
-settings are retained in the same portable folder. Older projects open with an
-empty timeline history. Undo and redo history is saved across project sessions.
+Select **Save project** to write recording associations, mixer settings and
+timeline edit history to `project.json`. Use **Open project…** to reopen that
+file. All recording assets, stem files and settings are retained in the same
+portable folder. Older single-recording projects can be opened directly, with
+their existing edits retained. Version 1 projects start with an empty edit
+history. Undo and redo history persists across project sessions.
 
 Example project layout:
 
@@ -175,6 +208,13 @@ Demo-audio-<unique-id>/
                 guitar.wav
                 piano.wav
                 other.wav
+        recording-<unique-id>/
+            source.wav
+            input.flac
+            stems-<unique-id>/
+                htdemucs/
+                    vocals.wav
+                    ...
     remix.wav
     processed-stems-<unique-id>/
         01-Vocals.wav

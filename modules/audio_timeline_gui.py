@@ -100,8 +100,9 @@ class AudioTimelineWidget(QWidget):
         self.scope = QComboBox()
         self.scope.addItem("Selected track", False)
         self.scope.addItem("All tracks", True)
+        self.scope.addItem("Selected recording", "recording")
         self.scope.setCurrentIndex(1)
-        self.scope.setToolTip("Apply edits to the highlighted lane or to every synchronized lane.")
+        self.scope.setToolTip("Apply edits to the highlighted lane, its recording group, or all synchronized lanes.")
         self.scope.currentIndexChanged.connect(self.refresh_controls)
         tools.addWidget(QLabel("Edit scope"))
         tools.addWidget(self.scope)
@@ -122,7 +123,7 @@ class AudioTimelineWidget(QWidget):
         self.play_target = QComboBox()
         self.play_target.addItem("Mix", "mix")
         self.play_target.addItem("Selected track", "track")
-        self.play_target.addItem("Original", "original")
+        self.play_target.addItem("Recording source", "original")
         self.play_target.setToolTip("Choose which audio to play or export for the selected range.")
         selection_bar.addWidget(self.play_target)
         self.play_selection = QPushButton("Play selection")
@@ -149,6 +150,10 @@ class AudioTimelineWidget(QWidget):
         for button in (self.zoom_in, self.zoom_out, self.zoom_fit, self.zoom_selection):
             zoom_bar.addWidget(button)
         zoom_bar.addWidget(refresh)
+        self.stereo = QCheckBox("Stereo L/R")
+        self.stereo.setChecked(True)
+        self.stereo.toggled.connect(self._display_channels)
+        zoom_bar.addWidget(self.stereo)
         zoom_bar.addWidget(QLabel("Drag to select · click to seek · middle-drag to pan"))
         zoom_bar.addStretch()
         layout.addLayout(zoom_bar)
@@ -193,17 +198,28 @@ class AudioTimelineWidget(QWidget):
         rows.setContentsMargins(2, 2, 4, 2)
         rows.setSpacing(4)
         first_view = None
-        mix_names = {track.name for track in project.tracks}
+        mix_names = {track.name for track in project.mixer_tracks}
+        previous_recording = None
         for index, track in enumerate(project.timeline_tracks):
             name = track.name
+            if track.recording_id != previous_recording:
+                record = project.recording(track.recording_id)
+                bounds = project.timeline.recording_bounds(record.id, source_frames)
+                start = bounds[0] / SAMPLE_RATE if bounds else 0
+                heading = QLabel(f"{record.name}  ·  {start:.3f} s")
+                heading.setStyleSheet("QLabel { font-weight: bold; color: #b8c9da; padding: 3px; }")
+                rows.addWidget(heading)
+                previous_recording = track.recording_id
             row = QWidget()
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             controls = QWidget()
-            controls.setFixedWidth(144)
+            controls.setFixedWidth(190)
             controls_layout = QVBoxLayout(controls)
             controls_layout.setContentsMargins(5, 3, 5, 3)
-            select = QPushButton(name)
+            text = name.removeprefix(f"{record.name} · ")
+            select = QPushButton(text)
+            select.setToolTip(name)
             select.setCheckable(True)
             select.setStyleSheet("QPushButton:checked { background: #386fa8; border: 1px solid #83b6e5; }")
             select.clicked.connect(partial(self.select_track, name))
@@ -221,22 +237,36 @@ class AudioTimelineWidget(QWidget):
                 mix_controls.addWidget(QLabel("Source reference"))
             controls_layout.addLayout(mix_controls)
             row_layout.addWidget(controls)
+            channel_labels = QWidget()
+            channel_labels.setFixedWidth(18)
+            labels_layout = QVBoxLayout(channel_labels)
+            labels_layout.setContentsMargins(0, 0, 0, 0)
+            left_label = QLabel("L")
+            right_label = QLabel("R")
+            for label in (left_label, right_label):
+                label.setAlignment(Qt.AlignCenter)
+                labels_layout.addWidget(label, 1)
+            row_layout.addWidget(channel_labels)
 
             view = SelectionViewBox(enableMenu=False)
             plot = pg.PlotWidget(viewBox=view, axisItems={"bottom": TimeAxis(orientation="bottom")},
                                  background="#20252b")
-            plot.setFixedHeight(84 if index == 0 else 65)
+            plot.setFixedHeight(106 if index == 0 else 88)
             plot.hideAxis("left")
             if index != 0:
                 plot.hideAxis("bottom")
             plot.setMouseEnabled(x=True, y=False)
             view.setMouseMode(pg.ViewBox.PanMode)
-            plot.setYRange(-1, 1, padding=0)
+            plot.setYRange(-2, 2, padding=0)
             view.setLimits(xMin=0, xMax=self.frames / SAMPLE_RATE, minXRange=1 / SAMPLE_RATE)
             view.disableAutoRange()
             plot.showGrid(x=True, alpha=0.18)
             curve = plot.plot(pen=pg.mkPen(COLORS[index % len(COLORS)], width=1))
-            plot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=pg.mkPen("#535b64")))
+            right_curve = plot.plot(pen=pg.mkPen(COLORS[index % len(COLORS)], width=1))
+            baselines = [pg.InfiniteLine(pos=position, angle=0, pen=pg.mkPen("#535b64"))
+                         for position in (-1, 0, 1)]
+            for baseline in baselines:
+                plot.addItem(baseline)
             playhead = pg.InfiniteLine(pos=0, angle=90, pen=pg.mkPen("#f4e4a4", width=2))
             plot.addItem(playhead)
             region = pg.LinearRegionItem(values=(0, 0), bounds=(0, self.frames / SAMPLE_RATE),
@@ -245,11 +275,13 @@ class AudioTimelineWidget(QWidget):
             region.setZValue(5)
             region.hide()
             plot.addItem(region)
-            for point in project.timeline.split_points(name, source_frames):
+            for point in project.timeline.split_points(name, source_frames, track.recording_id):
                 marker = pg.InfiniteLine(pos=point / SAMPLE_RATE, angle=90,
                                          pen=pg.mkPen("#ec9c5c", style=Qt.DashLine))
                 plot.addItem(marker)
             self._lanes[name] = dict(view=view, plot=plot, curve=curve, playhead=playhead,
+                                     right_curve=right_curve, baselines=baselines, left_label=left_label,
+                                     right_label=right_label, recording=track.recording_id,
                                      region=region, select=select, checks=checks, data=data[name])
             view.rangeDragged.connect(partial(self._drag_selection, name))
             view.timeClicked.connect(partial(self._click_time, name))
@@ -264,7 +296,7 @@ class AudioTimelineWidget(QWidget):
         rows.addStretch()
         self.scroll.setWidget(surface)
         self.ready = True
-        self.select_track(old_name if old_name in self._lanes else project.tracks[0].name)
+        self.select_track(old_name if old_name in self._lanes else project.mixer_tracks[0].name)
         for spin in (self.start, self.end):
             spin.setMaximum(self.frames / SAMPLE_RATE)
         if visible_range:
@@ -273,8 +305,7 @@ class AudioTimelineWidget(QWidget):
             self.fit_all()
         self.set_cursor(self.cursor)
         self.set_selection(self.selection)
-        for name in self._lanes:
-            self._redraw(name)
+        self._display_channels()
         self.refresh_controls()
 
     def select_track(self, name, *_):
@@ -308,7 +339,8 @@ class AudioTimelineWidget(QWidget):
         self.select_track(name)
         frame = self._bounded_frame(seconds)
         if double:
-            points = [0, *self.history.split_points(name, self.source_frames), self.frames]
+            points = [0, *self.history.split_points(name, self.source_frames, self._lanes[name]["recording"]),
+                      self.frames]
             for start, end in zip(points, points[1:]):
                 if start <= frame <= end:
                     self.set_selection((start, end))
@@ -402,8 +434,26 @@ class AudioTimelineWidget(QWidget):
         if lane is None:
             return
         left, right = lane["view"].viewRange()[0]
-        x, y = lane["data"].view(left * SAMPLE_RATE, right * SAMPLE_RATE)
-        lane["curve"].setData(x, y)
+        if self.stereo.isChecked():
+            x, y = lane["data"].view(left * SAMPLE_RATE, right * SAMPLE_RATE, channel=0)
+            lane["curve"].setData(x, y + 1)
+            x, y = lane["data"].view(left * SAMPLE_RATE, right * SAMPLE_RATE, channel=1)
+            lane["right_curve"].setData(x, y - 1)
+        else:
+            x, y = lane["data"].view(left * SAMPLE_RATE, right * SAMPLE_RATE)
+            lane["curve"].setData(x, y)
+
+    def _display_channels(self, *_):
+        stereo = self.stereo.isChecked()
+        for name, lane in self._lanes.items():
+            lane["right_curve"].setVisible(stereo)
+            lane["left_label"].setText("L" if stereo else "L/R")
+            lane["right_label"].setVisible(stereo)
+            lane["baselines"][0].setVisible(stereo)
+            lane["baselines"][2].setVisible(stereo)
+            limit = 2 if stereo else 1
+            lane["plot"].setYRange(-limit, limit, padding=0)
+            self._redraw(name)
 
     def refresh_controls(self, *_):
         """Enable only actions valid for the current selection and edit scope."""
@@ -421,6 +471,6 @@ class AudioTimelineWidget(QWidget):
             if kind == "split":
                 enabled = ready and 0 < self.cursor < self.frames
             elif kind == "cut":
-                enabled = selected and self.scope.currentData() and self.selection != (0, self.frames)
+                enabled = selected and self.scope.currentData() is True and self.selection != (0, self.frames)
             button.setEnabled(bool(enabled))
         self.edit_buttons["cut"].setToolTip("Remove the time range from every lane (All tracks scope).")

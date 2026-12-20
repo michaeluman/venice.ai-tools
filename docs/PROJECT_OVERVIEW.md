@@ -35,7 +35,7 @@ ready to review and share.
    them in the application, and retain the versions you like. MP3 and WAV
    downloads, where available under the connected account, stay organized with
    the project and its corresponding lyric files.
-3. **Enhance the soundtrack.** Open a recorded demo or generated WAV in Audio Post-Processing. Separate vocals and instruments, adjust the mix and effects independently, compare it with the original, and export the refined soundtrack.
+3. **Enhance the soundtrack.** Import recorded demos or generated music in Audio Post-Processing. Position recordings, separate vocals and instruments, adjust the mix and effects independently, and export the refined soundtrack.
 4. **Establish the visual identity.** Generate illustrations, locations,
    portraits, and title artwork with Venice. Use the Character Editor to
    generate front, side and back views of recurring subjects, save character
@@ -57,12 +57,14 @@ downloads together. Screenshot from the application's offline demonstration.*
 ## Enhance a recorded or generated performance
 
 The **Audio Post-Processing** app brings local stem separation, waveform
-editing, mixing and audio enhancement into a portable project. Import a human-recorded demo or a
-WAV exported by a music generator. Work with the complete recording or split
-it into four or six Demucs stems, including vocals, drums, bass and other
+editing, mixing and audio enhancement into a portable project. Import and
+position multiple recorded or generated audio files. Work with each complete
+recording or split it independently into four or six Demucs stems, including vocals, drums, bass and other
 instruments, with guitar and piano available in the six-stem model.
 
-The timeline displays the original recording and stems on a common time axis.
+The timeline groups recordings and their stems on a common time axis with
+independent left and right waveforms. Each recording and its stems can be moved
+together to a different start time.
 Audition and loop selected sections, silence unwanted content on an individual
 stem, split segments, apply fades, or cut and trim time across all tracks.
 Edits and undo/redo history are retained in the project.
@@ -77,7 +79,7 @@ Demucs may download weights at first use.
 
 ![Audio Post-Processing timeline with synchronized source and stem waveforms](../images/audio-post-processing/timeline.png)
 
-*A selected vocal passage is silenced while the other stems retain their timing.*
+*A four-stem recording and an independent backing track positioned at three seconds.*
 
 ## Two ways to bring music to the screen
 

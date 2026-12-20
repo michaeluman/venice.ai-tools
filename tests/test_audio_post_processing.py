@@ -16,21 +16,23 @@ import numpy as np
 
 from modules.audio_post_processing import (
     AudioProject, AudioTrack, SAMPLE_RATE, STEM_MODELS, TrackSettings, active_tracks,
-    build_waveforms, create_project, export_stems, render_mix, render_track, separate_project,
+    build_waveforms, create_project, export_stems, import_recordings, render_mix, render_track, separate_project,
 )
 from modules.audio_timeline import AudioTimeline, TimelineEdit
 from modules.music_video import OperationCancelled
 
 
-def write_tone(path, frequency, amplitude=0.2):
+def write_tone(path, frequency, amplitude=0.2, *, right_amplitude=None):
     """Write a stereo test tone with no external audio dependencies."""
     time = np.arange(SAMPLE_RATE) / SAMPLE_RATE
-    mono = (np.sin(2 * np.pi * frequency * time) * amplitude * 32767).astype("<i2")
+    tone = np.sin(2 * np.pi * frequency * time)
+    right_amplitude = amplitude if right_amplitude is None else right_amplitude
+    stereo = (np.column_stack((tone * amplitude, tone * right_amplitude)) * 32767).astype("<i2")
     with wave.open(str(path), "wb") as stream:
         stream.setnchannels(2)
         stream.setsampwidth(2)
         stream.setframerate(SAMPLE_RATE)
-        stream.writeframes(np.repeat(mono, 2).tobytes())
+        stream.writeframes(stereo.tobytes())
 
 
 def read_audio(path):
@@ -200,6 +202,9 @@ class AudioProcessingTests(unittest.TestCase):
         data = json.loads(self.project.project_file.read_text())
         data["version"] = 1
         data.pop("timeline")
+        data.pop("recordings")
+        for item in data["tracks"]:
+            item.pop("recording_id")
         self.project.project_file.write_text(json.dumps(data))
         project = AudioProject.load(self.project.project_file)
         self.assertEqual(project.timeline, AudioTimeline())
@@ -218,6 +223,22 @@ class AudioProcessingTests(unittest.TestCase):
             reopened.timeline.append(TimelineEdit("cut", 0, SAMPLE_RATE), SAMPLE_RATE)
         with self.assertRaises(ValueError):
             TimelineEdit("cut", 0, 10, "Original")
+
+    def test_version_two_edits_migrate_to_primary_recording(self):
+        """A saved waveform project from before multi-import retains its edits and source."""
+        payload = json.loads(self.project.project_file.read_text())
+        payload["version"] = 2
+        payload.pop("recordings")
+        payload["tracks"][0].pop("recording_id")
+        payload["timeline"] = {"edits": [{"kind": "cut", "start": 100, "end": 200, "track": None}],
+                               "cursor": 1}
+        self.project.project_file.write_text(json.dumps(payload))
+        project = AudioProject.load(self.project.project_file)
+        self.assertEqual(project.active_recordings[0].path, project.source)
+        self.assertEqual(project.timeline.length(SAMPLE_RATE), SAMPLE_RATE - 100)
+        project.save()
+        self.assertEqual(json.loads(project.project_file.read_text())["version"], 3)
+        self.assertEqual(AudioProject.load(project.project_file).timeline, project.timeline)
 
     def test_track_trim_and_fades_keep_shared_duration(self):
         """Single-lane trim and fades change samples without shifting the timeline."""
@@ -291,6 +312,94 @@ class AudioProcessingTests(unittest.TestCase):
         _, refreshed = build_waveforms(self.project, directory, previous=data)
         self.assertIs(refreshed["Original"], data["Original"])
         self.assertNotEqual(refreshed["Bass"].path, data["Bass"].path)
+
+    def test_import_after_cut_move_undo_and_stereo_channels(self):
+        """New recordings enter the current timeline and move their edited audio independently."""
+        quarter = SAMPLE_RATE // 4
+        backing = self.root / "Backing.wav"
+        write_tone(backing, 120, 0.15, right_amplitude=0.05)
+        self.project.timeline = self.project.timeline.append(TimelineEdit("cut", 0, quarter), SAMPLE_RATE)
+        imported = import_recordings(self.project, [backing], 2 * quarter)
+        record = imported.active_recordings[1]
+        track = imported.mixer_tracks[1]
+        self.assertEqual(record.path.read_bytes(), backing.read_bytes())
+        self.assertEqual(imported.timeline.recording_bounds(record.id, SAMPLE_RATE),
+                         (2 * quarter, 2 * quarter + SAMPLE_RATE))
+        self.assertEqual(imported.timeline.length(SAMPLE_RATE), 2 * quarter + SAMPLE_RATE)
+        before = read_audio(render_track(track, self.root / "placed.wav", project=imported))
+        self.assertEqual(np.max(np.abs(before[:2 * quarter])), 0)
+        self.assertAlmostEqual(float(np.max(np.abs(before[:, 0]))), 0.15, places=3)
+        self.assertAlmostEqual(float(np.max(np.abs(before[:, 1]))), 0.05, places=3)
+        imported.timeline = imported.timeline.append(
+            TimelineEdit("silence", 2 * quarter, 3 * quarter, recording=record.id), SAMPLE_RATE)
+        imported.timeline = imported.timeline.move_recording(record.id, quarter, SAMPLE_RATE)
+        moved = read_audio(render_track(track, self.root / "moved.wav", project=imported))
+        self.assertEqual(np.max(np.abs(moved[:2 * quarter])), 0)
+        self.assertGreater(np.max(np.abs(moved[2 * quarter:3 * quarter, 0])), 0.1)
+        self.assertEqual(np.max(np.abs(moved[quarter + SAMPLE_RATE:])), 0)
+        imported.save()
+        reopened = AudioProject.load(imported.project_file)
+        self.assertEqual(reopened.recording_list, imported.recording_list)
+        self.assertEqual(reopened.timeline, imported.timeline)
+        directory = self.root / "stereo-waveforms"
+        directory.mkdir()
+        _, data = build_waveforms(reopened, directory)
+        for channel, amplitude in ((0, .15), (1, .05)):
+            _, peaks = data[track.name].view(2 * quarter, 3 * quarter, channel=channel)
+            self.assertAlmostEqual(float(np.max(np.abs(peaks))), amplitude, places=3)
+        reopened.timeline = reopened.timeline.undo().undo().undo()
+        self.assertEqual(len(reopened.mixer_tracks), 1)
+        reopened.timeline = reopened.timeline.redo()
+        self.assertEqual(len(reopened.mixer_tracks), 2)
+        self.assertEqual(reopened.timeline.recording_bounds(record.id, SAMPLE_RATE),
+                         (2 * quarter, 2 * quarter + SAMPLE_RATE))
+
+    def test_multiple_inputs_and_independent_stem_extraction(self):
+        """Separation operates on one group while other recordings and scoped edits survive."""
+        second = self.root / "vocals.wav"
+        write_tone(second, 330)
+        compressed = self.root / "backing.flac"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(second), str(compressed)], check=True)
+        project = create_project(self.source, self.root, additional_sources=[second, compressed])
+        record = project.active_recordings[1]
+        converted = project.active_recordings[2]
+        self.assertEqual(len(project.mixer_tracks), 3)
+        self.assertEqual(converted.original_path.read_bytes(), compressed.read_bytes())
+        self.assertEqual(converted.path.suffix, ".wav")
+        self.assertNotEqual(record.lane_name, "Vocals")
+        project.timeline = project.timeline.append(
+            TimelineEdit("silence", 0, 1000, recording=record.id), SAMPLE_RATE)
+        project.timeline = project.timeline.move_recording(record.id, 2000, SAMPLE_RATE)
+
+        def mocked_demucs(command, cancel):
+            self.assertEqual(command[-1], record.path)
+            model = command[command.index("-n") + 1]
+            output = Path(command[command.index("-o") + 1]) / model
+            output.mkdir()
+            for stem in STEM_MODELS[model]:
+                write_tone(output / f"{stem}.wav", 250)
+
+        with patch("modules.audio_post_processing.run_cancellable", side_effect=mocked_demucs):
+            separated = separate_project(project, "htdemucs", recording_id=record.id)
+        self.assertEqual(len(separated.mixer_tracks), 6)
+        self.assertIn("Original", [track.name for track in separated.mixer_tracks])
+        self.assertIn(converted.lane_name, [track.name for track in separated.mixer_tracks])
+        group = [track for track in separated.mixer_tracks if track.recording_id == record.id]
+        self.assertEqual(len(group), 4)
+        self.assertIn(record.lane_name, [track.name for track in separated.timeline_tracks])
+        processed = read_audio(render_track(group[0], self.root / "group.wav", project=separated))
+        self.assertEqual(np.max(np.abs(processed[:3000])), 0)
+        self.assertGreater(np.max(np.abs(processed[3000:4000])), 0.1)
+        separated.timeline = separated.timeline.move_recording(record.id, 4000, SAMPLE_RATE)
+        processed = read_audio(render_track(group[1], self.root / "shifted-stem.wav", project=separated))
+        self.assertEqual(np.max(np.abs(processed[:5000])), 0)
+        self.assertGreater(np.max(np.abs(processed[5000:6000])), 0.1)
+        mix = read_audio(render_mix(separated, self.root / "multiple.wav"))
+        self.assertEqual(len(mix), SAMPLE_RATE + 4000)
+        separated.save()
+        reopened = AudioProject.load(separated.project_file)
+        self.assertEqual(reopened.recording(record.id).model, "htdemucs")
+        self.assertEqual(reopened.tracks, separated.tracks)
 
 
 if __name__ == "__main__":

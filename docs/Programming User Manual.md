@@ -1486,7 +1486,7 @@ For interactive operation, refer to the [repository README](../README.md) and th
 ## 18. Audio post-processing
 
 [modules/audio_post_processing.py](../modules/audio_post_processing.py) provides
-the local, non-destructive mixing pipeline for recorded and generated WAV
+the local, non-destructive multirecording mixing pipeline for recorded and generated
 audio. The shared `music_video.run_cancellable` helper executes both Demucs and
 FFmpeg. NumPy scans the mixed floating-point PCM in bounded chunks to identify
 the peak before conversion to a 24-bit WAV.
@@ -1502,29 +1502,41 @@ the peak before conversion to a 24-bit WAV.
   is an immutable, validated set of effects. Gain is −60 to +24 dB, pan is −100
   (left) to +100 (right), noise reduction is 0–30 dB, and EQ gains are −18 to
   +18 dB. Cutoffs are in Hz. High-pass 0 and low-pass 22050 bypass those filters.
-- `AudioTrack(name, path, settings=TrackSettings())` describes an immutable
-  source track, with a `Path` pointing to the WAV. Use
+- `AudioTrack(name, path, settings=TrackSettings(), recording_id="original")` describes an immutable
+  source track, with a `Path` pointing to the WAV and a recording association. Use
   `dataclasses.replace(track, settings=...)` to update controls.
-- `AudioProject(root, source, tracks, model="htdemucs", master_gain=0, timeline=AudioTimeline())` contains
-  the project folder, original WAV, current tracks, timeline history and master gain (−60 to
+- `AudioRecording(id, name, path, model=None, original_path=None)` identifies a
+  copied recording, optional original-format file and its current Demucs model.
+  Its `lane_name` is the stable source lane name and `stem_name(stem)` returns
+  the recording-qualified stem name (`Original` and unqualified primary stem
+  names remain compatible with older projects).
+- `AudioProject(root, source, tracks, model="htdemucs", master_gain=0, timeline=AudioTimeline(), recordings=[])` contains
+  the project folder, primary WAV, recordings, mixer tracks, timeline history and master gain (−60 to
   +24 dB). Its `project_file` property returns `root / "project.json"`.
-  `source_frames` returns the original duration in 44.1 kHz frames.
-  `timeline_tracks` includes the original reference and current mixer lanes.
-  `save()` atomically writes version 2 JSON with relative paths, mixer
-  settings and timeline history. `AudioProject.load(project_file)` accepts
-  version 1 (empty timeline) and version 2. Referenced audio files must exist
-  within the project directory.
+  `source_frames` returns the primary recording duration in 44.1 kHz frames.
+  `recording_list` returns every retained recording, including undone imports.
+  `recording(recording_id)` looks up a recording. `active_recordings` and
+  `mixer_tracks` return currently applied recordings and their mixer lanes.
+  `timeline_tracks` includes grouped source references and active mixer lanes.
+  `save()` atomically writes version 3 JSON with relative paths, recording
+  associations, mixer settings and timeline history. `AudioProject.load(project_file)`
+  accepts versions 1, 2 and 3, deriving the primary recording for old projects.
+  Referenced audio files must exist within the project directory.
 
 ### Non-destructive timeline
 
 [modules/audio_timeline.py](../modules/audio_timeline.py) defines the edit model
 and disk-backed waveform preparation. All time ranges are integer frames at
 `SAMPLE_RATE` and use an inclusive start and exclusive end. A
-`TimelineEdit(kind, start, end, track=None)` is an immutable operation with
-optional track-name scope. The supported kinds are `silence`, `split` (equal
-start and end), `cut` (all tracks only), `trim`, `fade_in` and `fade_out`.
-Global cut and trim change the shared timeline duration. Scoped trim silences
-the samples outside the selection.
+`TimelineEdit(kind, start, end, track=None, recording=None, origin=None)` is
+an immutable operation with optional track-name or recording-ID scope. Editing
+kinds are `silence`, `split` (equal start and end), `cut` (all tracks only),
+`trim`, `fade_in` and `fade_out`. Global cut and trim change the shared
+timeline duration. Scoped trim silences the samples outside the selection.
+Placement kinds `import` and `move` identify the recording and its destination
+span. `move` also carries the previous start frame in `origin`. Placement
+can extend the shared timeline. A recording import enters the history at the
+time of the operation, so earlier edits do not process the newly imported file.
 
 `AudioTimeline(edits=(), cursor=0)` stores the immutable operation sequence
 and the applied-operation count. `active` returns the applied prefix.
@@ -1532,27 +1544,33 @@ and the applied-operation count. `active` returns the applied prefix.
 and discards superseded redo entries. `undo()` and `redo()` return histories
 with adjusted cursors. `length(source_frames)` returns the edited duration,
 `validate(source_frames)` validates the complete history, and
-`split_points(name, source_frames)` returns current split and cut boundaries
-for a track. `changes_audio(name)` reports whether an active edit affects
-that lane's samples. The project JSON stores the history and cursor under
+`split_points(name, source_frames, recording="original")` returns current split and placement boundaries
+for a track. `changes_audio(name, recording="original")` reports whether an active edit
+affects that lane's samples or timeline. `recording_bounds(recording, source_frames)`
+returns the surviving recording's current span or None for an unapplied import.
+`move_recording(recording, position, source_frames)` returns a history with
+that recording and its stems moved to the requested frame. The project JSON stores the history and cursor under
 `timeline`.
 
 `source_frame_count(path)` probes source duration.
 `materialize_audio(source, output, timeline, name, source_frames,
-cancel_event=None, filters=None)` decodes stereo floating-point PCM,
+cancel_event=None, filters=None, *, recording="original")` decodes stereo floating-point PCM,
 applies optional FFmpeg filters before edits, and writes the edited PCM in
 the scratch file at `output`. `waveform_data(path, cancel_event=None,
 block_size=256)` produces a `WaveformData` object with a file-backed stereo
-PCM source, frame count and peak envelope. Its `view(start, end, target=1500)`
+PCM source, frame count and independent left and right peak envelopes.
+Its `view(start, end, target=1500, *, channel=None)`
 returns NumPy arrays of seconds and peak amplitudes for the requested frame
-range, sampling the PCM at fine zoom levels.
+range, sampling the PCM at fine zoom levels. Choose channel 0 (left), 1
+(right), or None for a combined envelope.
 
 ### Processing functions
 
 | Function | Result and behavior |
 | --- | --- |
-| `create_project(source, parent, cancel_event=None)` | Validates the WAV via FFprobe, copies it into a uniquely named project under an existing parent, saves the JSON, and returns an `AudioProject` containing one Original track. |
-| `separate_project(project, model, cancel_event=None)` | Invokes local Demucs with float32 WAV output and returns a new saved project describing the complete stem set. Retains mixer settings and timeline history. Earlier stem sets remain in their own folders. |
+| `create_project(source, parent, cancel_event=None, *, additional_sources=())` | Creates a uniquely named project from one or more supported audio files, placed at zero. Saves JSON and returns an `AudioProject`. WAVs are copied and other supported formats are retained and decoded to a stereo WAV. |
+| `import_recordings(project, sources, position, cancel_event=None)` | Copies and imports a batch of audio files at an absolute 44.1 kHz timeline frame, saves atomically, and returns an updated project. Each import has a separate history operation. |
+| `separate_project(project, model, cancel_event=None, *, recording_id="original")` | Invokes local Demucs for the selected recording only, replaces its mixer lanes with the new stem set and returns a saved project. Other recording groups, history and matching mixer settings are retained. |
 | `active_tracks(tracks)` | Returns the tracks included in a mix. Solo restricts the mix to soloed tracks; mute takes precedence. |
 | `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, EQ, compression, gain and balance. |
 | `render_mix(project, output, cancel_event=None, *, frame_range=None)` | Renders audible edited tracks and master gain to a peak-protected stereo 24-bit WAV at 44.1 kHz. An optional frame range limits the output to a selection. Returns the output `Path`. Requires at least one audible track. |
@@ -1573,8 +1591,9 @@ their partial directories. Demucs first use may access its model repository.
 from dataclasses import replace
 from pathlib import Path
 from modules.audio_post_processing import (
-    TrackSettings, create_project, separate_project, render_mix, export_stems,
+    TrackSettings, create_project, import_recordings, separate_project, render_mix, export_stems,
 )
+from modules.audio_timeline import TimelineEdit, SAMPLE_RATE
 
 project = create_project("demo.wav", Path("."))
 project = separate_project(project, "htdemucs")
@@ -1583,11 +1602,13 @@ project.tracks[0] = replace(vocals, settings=TrackSettings(
     gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True
 ))
 project.master_gain = -2
-from modules.audio_timeline import TimelineEdit, SAMPLE_RATE
-
 project.timeline = project.timeline.append(
     TimelineEdit("silence", 0, SAMPLE_RATE, "Vocals"), project.source_frames
 )
+project = import_recordings(project, ["backing.flac"], 2 * SAMPLE_RATE)
+backing = project.active_recordings[-1]
+project.timeline = project.timeline.move_recording(backing.id, 3 * SAMPLE_RATE, project.source_frames)
+project = separate_project(project, "htdemucs", recording_id=backing.id)
 project.save()
 render_mix(project, project.root / "remix.wav")
 export_stems(project, project.root)
@@ -1599,11 +1620,11 @@ export_stems(project, project.root)
 defines `AudioWorker(operation, parent=None)`, a QThread whose operation
 receives a cancel event. `succeeded(object)` returns the operation result and
 `failed(str)` reports errors; `cancel()` sets the event. The
-`AudioPostProcessingWindow()` coordinates project import, waveform workers,
-mixer controls, timeline edits and QMediaPlayer for local audio previews.
+`AudioPostProcessingWindow()` coordinates recording imports and placement, per-recording
+stem extraction, waveform workers, mixer controls, timeline edits and QMediaPlayer.
 `AudioTimelineWidget(parent=None)` in
 [modules/audio_timeline_gui.py](../modules/audio_timeline_gui.py) uses PyQtGraph
-for synchronized zoom, playhead and selection overlays. Its
+for grouped stereo waveforms, synchronized zoom, playhead and selection overlays. Its
 `set_waveforms(project, source_frames, data, visible_range=None)` displays
 the prepared lanes, while `set_cursor(frame)` and `set_selection(selection)`
 update the timeline. Signals report seeks, track selection and mute/solo,
