@@ -10,7 +10,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QThread, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QProcess, Qt, QSettings, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QActionGroup, QDesktopServices, QFont, QImageReader, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
@@ -31,7 +31,7 @@ from modules.slideshow_project import (
 )
 from modules.title_preview import StillTitlePreview
 from modules.tts import get_venice_api_key
-from modules.video_project import load_characters, probe_audio_duration
+from modules.video_project import load_project_characters, probe_audio_duration
 
 IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.webp)"
 PROJECT_FILTER = f"Slideshow projects (*{PROJECT_SUFFIX});;JSON files (*.json)"
@@ -305,8 +305,9 @@ class SlideshowWindow(QMainWindow):
         form.addRow("Image prompt", self.slide_prompt)
         self.character_list = QListWidget()
         self.character_list.setMaximumHeight(130)
-        form.addRow("Shared characters", self.character_list)
+        form.addRow("Characters (global / project)", self.character_list)
         form.addRow("", button("Reload Character Library", self._reload_characters))
+        form.addRow("", button("Character Editor…", self._open_character_editor))
         self.slide_image = QLineEdit()
         self.slide_image.setReadOnly(True)
         form.addRow("Local still (optional)", self.slide_image)
@@ -486,7 +487,7 @@ class SlideshowWindow(QMainWindow):
             self.font.setEditText(saved_font)
         self.font_size.setValue(settings["font_size"])
         try:
-            self.characters = load_characters()
+            self.characters = load_project_characters(self.project.paths)
         except Exception as exc:
             self.characters = []
             self.log.appendPlainText(str(exc))
@@ -639,20 +640,27 @@ class SlideshowWindow(QMainWindow):
 
     def _set_character_checks(self, names):
         self.character_list.clear()
-        known = {character.name: character for character in self.characters}
+        known = {character.selection_key: character for character in self.characters}
         for name in dict.fromkeys([*known, *names]):
             char = known.get(name)
-            item = QListWidgetItem(name + (" (reference image)" if char and char.image_path else "" if char else " (missing)"))
+            label = char.display_name if char else f"{name} (missing)"
+            if char and char.image_path:
+                label += " (reference image)"
+            item = QListWidgetItem(label)
             item.setData(Qt.UserRole, name)
             item.setCheckState(Qt.Checked if name in names else Qt.Unchecked)
             if char:
                 item.setToolTip(char.description)
             self.character_list.addItem(item)
 
+    def _open_character_editor(self):
+        QProcess.startDetached(sys.executable, [str(Path(__file__).with_name("venice-ai-character-editor.py")),
+                                                str(self.project.file)])
+
     def _reload_characters(self):
         def reload():
             self._commit_slide()
-            self.characters = load_characters()
+            self.characters = load_project_characters(self.project.paths)
             self._set_character_checks(self.project.slides[self.selected_index].character_names)
             self._update_slide_preview()
         self._guard(reload)
