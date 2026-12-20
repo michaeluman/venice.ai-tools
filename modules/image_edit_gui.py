@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from modules.image_edit import DEFAULT_MODEL, EditImage, EditModel, EditSession, edit_image, fetch_edit_models
+from modules.qt_window import fit_window_to_available_screen
 from modules.tts import get_venice_api_key
 
 
@@ -218,6 +219,7 @@ class ImageEditorWindow(QMainWindow):
         geometry = self.settings.value("window/geometry")
         if geometry:
             self.restoreGeometry(geometry)
+        fit_window_to_available_screen(self, center=not bool(geometry))
         self.model_changed()
         self.statusBar().showMessage("Open a PNG, JPEG, or WebP image to begin.")
         if self.api_key_edit.text():

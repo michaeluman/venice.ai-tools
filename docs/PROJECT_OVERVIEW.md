@@ -191,8 +191,10 @@ between the first prompt and the final export.
 - **A foundation for developers.** The repository contains readable Python
   implementations of Venice API integration, Suno's authenticated MCP service,
   live model discovery, background processing, cost estimation, and local
-  media assembly. Command-line image editing and a model-metadata helper also
-  provide useful starting points for custom scripts and integrations.
+  media assembly. Shared Qt geometry handling keeps every desktop application
+  usable across laptop screens, scaled desktops and changing monitor layouts.
+  Command-line image editing and a model-metadata helper also provide useful
+  starting points for custom scripts and integrations.
 
 ## What could you create?
 

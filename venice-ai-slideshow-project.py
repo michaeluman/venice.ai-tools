@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from modules.image_edit import EditImage, EditModel
 from modules.music_video import OperationCancelled, TITLE_CAPTION_POSITIONS, parse_srt, validate_cues
 from modules.project_wizard import read_lyrics_file
+from modules.qt_window import fit_window_to_available_screen
 from modules.qt_theme import theme_palette
 from modules.slideshow_project import (
     ASPECT_RATIOS, DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, FPS, PROJECT_SUFFIX, TRANSITIONS,
@@ -176,6 +177,7 @@ class SlideshowWindow(QMainWindow):
         self.updating = False
         self._build_ui()
         self.set_theme(self.preferences.value("appearance/theme", "light", type=str))
+        fit_window_to_available_screen(self, center=True)
         self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
         self.preview_timer.setInterval(300)

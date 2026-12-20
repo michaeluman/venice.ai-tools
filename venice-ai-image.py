@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from modules.tts import get_venice_api_key
+from modules.qt_window import fit_window_to_available_screen
 from modules.venice_pricing import image_unit_price, model_pricing
 from modules.video_project import Character, load_characters
 
@@ -755,7 +756,10 @@ class ImageGenerationWindow(QMainWindow):
         self.build_layout()
         self.apply_style()
         self.restore_settings()
-        self.fit_to_available_screen()
+        fit_window_to_available_screen(
+            self,
+            center=not self.settings.contains(WINDOW_GEOMETRY_SETTING),
+        )
         self.update_description_controls()
         self.update_cost_estimate()
         # Automatically refresh model/style metadata on startup when an API key is available
@@ -966,32 +970,6 @@ class ImageGenerationWindow(QMainWindow):
         widget = QWidget()
         widget.setLayout(layout)
         return widget
-
-    def fit_to_available_screen(self):
-        """Keep the normal window geometry usable on the current display."""
-        screen = QApplication.screenAt(self.geometry().center()) or QApplication.primaryScreen()
-        if screen is None:
-            return
-
-        available = screen.availableGeometry().adjusted(16, 16, -16, -16)
-        geometry = self.geometry()
-
-        if not self.settings.contains(WINDOW_GEOMETRY_SETTING):
-            geometry.setSize(
-                geometry.size().boundedTo(available.size())
-            )
-            geometry.moveCenter(available.center())
-        else:
-            if geometry.width() > available.width():
-                geometry.setWidth(available.width())
-            if geometry.height() > available.height():
-                geometry.setHeight(available.height())
-
-            left = min(max(geometry.left(), available.left()), available.right() - geometry.width() + 1)
-            top = min(max(geometry.top(), available.top()), available.bottom() - geometry.height() + 1)
-            geometry.moveTo(left, top)
-
-        self.setGeometry(geometry)
 
     def apply_style(self):
         """Apply dark GUI styling."""

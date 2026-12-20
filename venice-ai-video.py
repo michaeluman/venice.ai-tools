@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 from modules.music_video import OperationCancelled, run_cancellable
+from modules.qt_window import fit_window_to_available_screen
 
 
 # ---------------------------------------------------------------------------
@@ -3152,6 +3153,7 @@ class VideoWindow(QMainWindow):
 
         self.build_layout()
         self.apply_style()
+        fit_window_to_available_screen(self, center=True)
 
         QTimer.singleShot(
             0,

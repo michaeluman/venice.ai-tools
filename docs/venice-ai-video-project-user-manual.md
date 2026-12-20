@@ -68,6 +68,8 @@ The window is divided into five tabs: **Project**, **Scenes & Characters**,
 **Music & Subtitles**, **Render**, and **Status**.
 Use the **New Project** button or **File → New Project…** to reopen the wizard.
 The app asks before discarding unsaved edits when you start or open a project.
+The application fits the window to the active display; scroll the tab workspace
+when a compact screen cannot show an entire editor page at once.
 
 ## 3. Quick-start workflow
 

@@ -208,7 +208,9 @@ been saved. Save each version you wish to keep. To resume work in a later
 session, open a previously exported image as the new source.
 
 The application remembers the selected model, window geometry, and the last
-input and export directories between runs.
+input and export directories between runs. If the saved geometry came from a
+larger or disconnected monitor, the window is resized and moved into the
+current display before it opens.
 
 ## 8. Command-line operation
 

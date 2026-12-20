@@ -36,6 +36,10 @@ image imports and previews work without one. Choose **Settings → Theme → Lig
 or **Dark** to change the appearance. Your preference is remembered and also
 applies to the integrated Image Editor window.
 
+The window fits itself to the current display. On a compact or highly scaled
+screen, scroll the editing workspace to reach model, preview and save controls;
+the character-library pane remains independently usable.
+
 ![Character Editor in Dark theme](../images/character-editor/03-dark-theme.png)
 
 ## 2. Choose a character library

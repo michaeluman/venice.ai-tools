@@ -13,12 +13,13 @@ from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 
 from modules.character_editor import VIEWS, character_project_paths, generate_character_views
 from modules.image_edit import EditImage, EditModel
 from modules.image_edit_gui import IMAGE_FILTER, ImageEditorWindow, ImagePreview, RequestWorker
+from modules.qt_window import fit_window_to_available_screen
 from modules.qt_theme import theme_palette
 from modules.slideshow_project import DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, TextImageModel, fetch_image_models
 from modules.tts import get_venice_api_key
@@ -76,6 +77,7 @@ class CharacterEditorWindow(QMainWindow):
         self.view_editor = None
         self._build_ui()
         self.set_theme(self.preferences.value("appearance/theme", "light", str))
+        fit_window_to_available_screen(self, center=True)
         self.generated_view.connect(self._received_view)
         if project_file:
             self._set_project(project_file)
@@ -214,9 +216,15 @@ class CharacterEditorWindow(QMainWindow):
         editor_layout.addLayout(view_layout, 1)
         editor_layout.addLayout(actions)
         editor_layout.addWidget(self.progress)
+        editor_scroll = QScrollArea()
+        editor_scroll.setWidgetResizable(True)
+        editor_scroll.setFrameShape(QScrollArea.NoFrame)
+        editor_scroll.setWidget(editor)
+        editor_scroll.setMinimumSize(0, 0)
+        editor_scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         splitter = QSplitter()
         splitter.addWidget(library)
-        splitter.addWidget(editor)
+        splitter.addWidget(editor_scroll)
         splitter.setSizes([255, 1125])
         self.setCentralWidget(splitter)
 
