@@ -26,15 +26,18 @@ class WindowGeometryTests(unittest.TestCase):
         )
 
         fit_window_to_available_screen(window)
+        window.show()
+        self.app.processEvents()
 
         usable = available_screen_geometry(window)
-        geometry = window.geometry()
-        self.assertLessEqual(geometry.width(), usable.width())
-        self.assertLessEqual(geometry.height(), usable.height())
-        self.assertGreaterEqual(geometry.left(), usable.left())
-        self.assertGreaterEqual(geometry.top(), usable.top())
-        self.assertLessEqual(geometry.right(), usable.right())
-        self.assertLessEqual(geometry.bottom(), usable.bottom())
+        frame = window.frameGeometry()
+        self.assertLessEqual(frame.width(), usable.width())
+        self.assertLessEqual(frame.height(), usable.height())
+        self.assertGreaterEqual(frame.left(), usable.left())
+        self.assertGreaterEqual(frame.top(), usable.top())
+        self.assertLessEqual(frame.right(), usable.right())
+        self.assertLessEqual(frame.bottom(), usable.bottom())
+        window.close()
 
     def test_new_window_can_be_centered(self):
         """Center a new window without changing a size that already fits."""

@@ -1388,7 +1388,9 @@ A desktop application can keep the theme name in `QSettings` and apply the corre
 `modules.qt_window` provides shared geometry handling for every desktop entry
 point. Call `fit_window_to_available_screen()` after building the interface and
 restoring saved geometry. It bounds the size and position to the active
-screen's available work area; pass `center=True` for a new, unsaved window.
+screen's available work area; pass `center=True` for a new, unsaved window. A
+queued post-show pass measures native frame decorations, keeping Windows title
+bars and borders inside the work area as well as the Qt client geometry.
 
 ```python
 from modules.qt_window import fit_window_to_available_screen
