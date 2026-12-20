@@ -1196,7 +1196,25 @@ python -m modules.suno_mcp
 python -m modules.suno_mcp --no-browser
 ```
 
-The read-only Suno Library CLI (`suno-library.py`) also uses `connect_suno(manual=args.no_browser)` without supplying an alternate browser or token storage. It discovers tool schemas and calls only `library-list`, `library-search`, or `audio-retrieve`. The `SunoClient.songs()` method enumerates cursor pages and deduplicates track IDs; `detail()` retrieves a single track. The CLI stores its local catalog separately from the shared OAuth credential file. See the [Suno Library CLI manual](suno-library-user-manual.md).
+The Suno Library CLI (`suno-library.py`) also uses `connect_suno(manual=args.no_browser)` with the shared browser preference and token storage. It discovers tool schemas and calls `library-list`, `library-search`, `audio-retrieve`, and `audio-download`. The `SunoClient.songs()` method enumerates cursor pages and deduplicates track IDs. The `detail()` method retrieves a single track. The CLI stores its local catalog and audio files separately from the shared OAuth credential file.
+
+| Library CLI API | Behavior |
+| --- | --- |
+| `format_track_duration(track)` | Formats duration metadata in seconds as `MM:SS` for table output, truncating fractional seconds. Returns `--:--` when no valid duration is present. JSON and CSV exports retain the underlying metadata values. |
+| `response_json(result, *, download=False)` | Parses structured or JSON-text results. With `download=True`, returns credit requirements and preparation states even when the MCP result flags them as errors. |
+| `download_state(response)` | Classifies the response as `available` (valid HTTPS URL), `requires_credit`, `processing`, or `unavailable`. |
+| `await SunoClient.download_offer(track_id, audio_format, *, approve=None, wait=False)` | Requests an MP3 or WAV offer. If the response requires a credit, the optional synchronous `approve()` callback must return true before the CLI sends `confirm=True`. With `wait=True`, retries processing states at two-second intervals without repeating confirmation. Returns the resulting response dictionary. |
+| `matching_tracks(tracks, title)` | Prefers exact title matches and sorts by creation time and UUID for consistent numbered selections. |
+| `export_tracks(tracks, fmt, path, *, numbered=False)` | Writes table, JSON or CSV output. With `numbered=True`, table rows also display their one-based index. |
+| `select_track(tracks, title, *, version=None)` | Selects a unique result or a one-based index from `matching_tracks()`. Lists numbered matching UUIDs for ambiguous or invalid selections. |
+| `await resolve_track(client, track, page_size, *, version=None)` | Retrieves a UUID directly or selects a title search result, optionally by its numbered index. Raises `UserError` for ambiguous or missing tracks. |
+| `audio_path(directory, track_id, audio_format, *, title=None, version=None)` | Builds a `Path` with the full canonical track UUID and extension. When supplied, the sanitized title and version number appear in the filename. |
+| `existing_audio_path(directory, track_id, audio_format)` | Returns a valid saved UUID-only or title-based audio file for the track, or `None`. |
+| `approve_download(title, audio_format, free_only)` | Returns true for an explicit interactive `y` or `yes` response. Returns false in free-only mode, when standard input is noninteractive, or when the user declines. |
+| `await audio_command(client, args)` | Checks download credit eligibility or downloads requested formats. Reuses `valid_audio_file()` and `fetch_audio()` from `modules.suno_music_project` and saves track metadata to the local catalog for playback. |
+| `play_local(args)` | Resolves a local UUID or cached title and plays a valid saved file with `ffplay`. Prefers MP3 by default and accepts an explicit MP3 or WAV format. |
+
+The `versions` command displays numbered title matches. Both `check-download` and `download` accept `--version N` to select one of those matches. The `check-download` command omits the approval callback so checking eligibility consumes no download credit. The `download` command accepts `--format mp3`, `wav`, or `both`, and `--free-only` skips credit-required tracks. By default audio is saved in `audio/` under `DEFAULT_STATE` (or the configured `--state-dir`). New filenames include the title and UUID, with an optional version label. Existing audio is found by UUID, including legacy filenames. The `--directory` option overrides the audio directory for download and playback. See the [Suno Library CLI manual](suno-library-user-manual.md).
 
 The user responds to Suno's authorization and consent screen when required. Keep the MCP session inside the async context manager. The GUI application uses cancellation events and background workers to manage account connectivity. See the [Suno OAuth setup guide](suno-oauth-setup.md) for additional setup details.
 

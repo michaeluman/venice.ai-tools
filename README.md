@@ -25,7 +25,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
 | Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
-| Suno Library CLI | `suno-library.py` | List and search your songs, export metadata and lyrics, and synchronize a local catalog using the shared Suno authorization. |
+| Suno Library CLI | `suno-library.py` | Search your songs, export metadata and lyrics, check download credits, download MP3/WAV files, and play saved tracks. |
 | Audio Post-Processing | `venice-ai-audio-post-processing.py` | Import and position multiple recordings, isolate stems per recording, edit stereo waveforms, remix tracks and export audio. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
@@ -414,19 +414,33 @@ All audio processing is local. The shared requirements include PyQtGraph for the
 
 Use the same Suno account and saved Chrome profile configured in the Music
 Project GUI to browse your complete finished-song library from a terminal.
+The list and search results show each song's ID, creation date, duration
+(`MM:SS`), and title.
 
 ```bash
 python suno-library.py login
 python suno-library.py list
+python suno-library.py list --downloaded
 python suno-library.py search "A Perfect World"
 python suno-library.py export --format csv -o songs.csv
 python suno-library.py sync --with-lyrics
 python suno-library.py list --offline
+python suno-library.py versions "A Perfect World"
+python suno-library.py check-download "A Perfect World" --version 1 --format both
+python suno-library.py download "A Perfect World" --version 1 --format both --free-only
+python suno-library.py play TRACK_UUID
 ```
 
-The CLI makes read-only requests; it does not generate or download songs.
-See the [Suno Library CLI manual](docs/suno-library-user-manual.md) for
-account switching, exports, and offline catalog usage.
+Downloads support MP3 and WAV according to your Suno account. Use `--free-only`
+to skip credit-required downloads, or approve a credit in the terminal when
+prompted. Use `versions` to see numbered title matches and `--version` to choose
+one. The numbers describe library matches ordered by creation time and UUID.
+Audio is stored under the local Suno library's `audio/` directory with the song
+title and track UUID in the filename, plus a version label when requested.
+Use `--directory` to choose a different destination. Playback uses `ffplay`
+from FFmpeg and works offline with saved audio. See the
+[Suno Library CLI manual](docs/suno-library-user-manual.md) for account
+switching, exports, download eligibility, and local playback.
 
 ## Classic one-minute video generator
 
