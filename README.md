@@ -25,6 +25,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
 | Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
+| Suno Library CLI | `suno-library.py` | List and search your songs, export metadata and lyrics, and synchronize a local catalog using the shared Suno authorization. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
 | Model Listing Helper | `list-models.py` | Print model metadata matching Wan 2.7 from the Venice models endpoint. |
@@ -383,6 +384,24 @@ Use the numbered file that matches the chosen soundtrack. Use
 repeat a missing download. The application retains the original generation's
 idempotency key so a retry within Suno's 24-hour window reuses the same request.
 Select a saved take to play it in the GUI or open the project folder.
+
+## Suno Library CLI
+
+Use the same Suno account and saved Chrome profile configured in the Music
+Project GUI to browse your complete finished-song library from a terminal.
+
+```bash
+python suno-library.py login
+python suno-library.py list
+python suno-library.py search "A Perfect World"
+python suno-library.py export --format csv -o songs.csv
+python suno-library.py sync --with-lyrics
+python suno-library.py list --offline
+```
+
+The CLI makes read-only requests; it does not generate or download songs.
+See the [Suno Library CLI manual](docs/suno-library-user-manual.md) for
+account switching, exports, and offline catalog usage.
 
 ## Classic one-minute video generator
 

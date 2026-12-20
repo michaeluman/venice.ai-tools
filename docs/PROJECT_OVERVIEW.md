@@ -57,6 +57,8 @@ downloads together. Screenshot from the application's offline demonstration.*
 
 ### Cinematic music videos
 
+The **Suno Library CLI** can search and export the completed-song catalog, retrieve lyrics, and retain a local searchable SQLite catalog using the Music Project's existing OAuth authorization and browser preference.
+
 The **Video Project Builder** gives creators scene-by-scene control over a
 long-form visual production. Establish an overall visual style, write the action
 for each scene, and select recurring characters from the global or project-specific library.
@@ -224,6 +226,7 @@ project.
 
 [Installation and tool guide](../README.md) ·
 [Suno Music Project manual](suno-ai-music-project-user-manual.md) ·
+[Suno Library CLI manual](suno-library-user-manual.md) ·
 [Video Project Builder manual](venice-ai-video-project-user-manual.md) ·
 [Image Editor manual](venice-ai-image-edit-user-manual.md) ·
 [Character Editor manual](venice-ai-character-editor-user-manual.md)

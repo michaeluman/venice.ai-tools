@@ -417,3 +417,7 @@ moving the entire directory.
 
 The downloaded soundtrack and matching lyric export can be used together in the
 Venice AI Video Project when you are ready to develop a music video.
+
+## Browse your existing songs from the terminal
+
+The [Suno Library CLI](suno-library-user-manual.md) reuses this application's saved authorization browser and credentials. Run `python suno-library.py list` from the suite environment to view completed songs, or export metadata and lyrics for other projects without generating music.

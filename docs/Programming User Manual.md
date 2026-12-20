@@ -86,6 +86,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Generator | [venice-ai-video.py](../venice-ai-video.py) | `music_video` for cancellation and subprocess execution. The script contains the video-model, quote, generation and stitching worker used by the Project Builder. |
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
+| Suno Library CLI | [suno-library.py](../suno-library.py) | `suno_mcp`, SQLite, CSV, JSON. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
 | Text to Speech | [venice-ai-tts.py](../venice-ai-tts.py) | `tts` and `html_text_extractor`. |
@@ -1182,6 +1183,8 @@ The module also provides command-line discovery.
 python -m modules.suno_mcp
 python -m modules.suno_mcp --no-browser
 ```
+
+The read-only Suno Library CLI (`suno-library.py`) also uses `connect_suno(manual=args.no_browser)` without supplying an alternate browser or token storage. It discovers tool schemas and calls only `library-list`, `library-search`, or `audio-retrieve`. The `SunoClient.songs()` method enumerates cursor pages and deduplicates track IDs; `detail()` retrieves a single track. The CLI stores its local catalog separately from the shared OAuth credential file. See the [Suno Library CLI manual](suno-library-user-manual.md).
 
 The user responds to Suno's authorization and consent screen when required. Keep the MCP session inside the async context manager. The GUI application uses cancellation events and background workers to manage account connectivity. See the [Suno OAuth setup guide](suno-oauth-setup.md) for additional setup details.
 
