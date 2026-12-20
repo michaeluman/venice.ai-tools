@@ -3,6 +3,21 @@
 These instructions apply to the Venice.ai Tools and Suno Music Project suite
 and its shared Python modules.
 
+## Git worktrees and pull requests
+
+- Use the primary repository checkout for routine work and PR checkouts.
+  Create a temporary linked worktree when isolation is needed or the primary
+  checkout contains changes that must be preserved.
+- After publishing the changes and creating the PR, verify that the remote
+  branch contains the published commit. Check the temporary worktree for
+  local-only changes and preserve any uncommitted work or local artifacts
+  before removing it.
+- Remove the temporary linked worktree with `git worktree remove` before
+  reporting completion. Keep the published branch available for checkout in
+  the primary repository and verify its release with `git worktree list`.
+  If safe cleanup is blocked, report the specific blocker and preserve the
+  worktree until it can be removed safely.
+
 ## Documentation
 
 - Whenever an application or shared module changes, review and regenerate or
