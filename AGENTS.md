@@ -39,8 +39,10 @@ and its shared Python modules.
   migrations when changing persistent data formats or storage locations.
 - Store shared character definitions in
   `~/.local/share/venice-ai-video/characters.json` and character reference
-  images in the adjacent `images/` directory. Keep other application and
-  project media in their respective locations.
+  images in the adjacent `images/` directory. Store project-local character
+  definitions in each project's `characters/characters.json` and references in
+  `characters/images/`. Keep other application and project media in their
+  respective locations.
 - Keep API keys, OAuth credentials, user project files, logs, and generated
   private media out of source control.
 

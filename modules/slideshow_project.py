@@ -217,7 +217,10 @@ def timeline_frames(slides, seconds):
 
 def frame_size(settings, image=False):
     """Return the normalized video canvas or a pixel-based image-generation canvas."""
-    x, y = ASPECT_RATIOS[settings["aspect_ratio"]]
+    ratio = settings["aspect_ratio"]
+    x, y = tuple(map(int, ratio.split(":"))) if image else ASPECT_RATIOS[ratio]
+    if x <= 0 or y <= 0:
+        raise ValueError("Aspect ratio dimensions must be positive.")
     long_edge = 1024 if image else (1920 if settings["video_resolution"] == "1080p" else 1280)
     if not image and x == y:
         long_edge = 1080 if settings["video_resolution"] == "1080p" else 720
@@ -251,7 +254,7 @@ def slide_inputs(project, slide, characters):
     """Compose a scene prompt and ordered references from the shared character library."""
     if slide.mode not in ("auto", "text", "reference"):
         raise ValueError("Choose a valid slide generation mode.")
-    character_map = {character.name: character for character in characters}
+    character_map = {character.selection_key: character for character in characters}
     selected = []
     for name in slide.character_names:
         if name not in character_map:
@@ -352,6 +355,31 @@ def _text_payload(settings, prompt, model):
     return payload
 
 
+def generate_text_image(settings, prompt, model, api_key):
+    """Generate a single validated image using the shared text-image request settings."""
+    key = get_venice_api_key(api_key)
+    if not key:
+        raise ValueError("Enter VENICE_API_KEY to generate an image.")
+    limit = model.constraints.get("promptCharacterLimit") or model.constraints.get("prompt_character_limit")
+    if not prompt.strip() or not model.model_id:
+        raise ValueError("Choose an image model and enter a prompt.")
+    if limit and len(prompt) > limit:
+        raise ValueError(f"Image prompt exceeds {limit:,} characters.")
+    try:
+        response = requests.post(f"{API_BASE_URL}/image/generate", json=_text_payload(settings, prompt, model),
+            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"}, timeout=(30, 240))
+        if not response.ok:
+            raise RuntimeError(f"Venice returned HTTP {response.status_code}: {response.text[:1500]}")
+        if response.headers.get("content-type", "").startswith("image/"):
+            return EditImage.from_bytes(response.content)
+        images = response.json().get("images") or []
+        if not images:
+            raise RuntimeError("Venice returned no generated image.")
+        return EditImage.from_bytes(base64.b64decode(images[0].split(",", 1)[-1], validate=True))
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as exc:
+        raise RuntimeError(f"Venice image generation failed: {exc}") from exc
+
+
 def validate_still_request(project, plan, text_models, edit_models):
     """Check a missing still's inputs and return its selected model and references."""
     path, prompt, references = plan
@@ -417,17 +445,7 @@ def generate_still(project, plan, api_key, text_models, edit_models, cancel):
                 raise RuntimeError(f"Venice returned HTTP {response.status_code}: {response.text[:1500]}")
             result = EditImage.from_bytes(response.content)
     else:
-        response = requests.post(f"{API_BASE_URL}/image/generate", json=_text_payload(settings, prompt, model),
-            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"}, timeout=(30, 240))
-        if not response.ok:
-            raise RuntimeError(f"Venice returned HTTP {response.status_code}: {response.text[:1500]}")
-        if response.headers.get("content-type", "").startswith("image/"):
-            result = EditImage.from_bytes(response.content)
-        else:
-            images = response.json().get("images") or []
-            if not images:
-                raise RuntimeError("Venice returned no generated image.")
-            result = EditImage.from_bytes(base64.b64decode(images[0].split(",", 1)[-1], validate=True))
+        result = generate_text_image(settings, prompt, model, key)
     # A completed paid image is useful even if the user cancels while the request runs.
     result.save(path)
     if cancel.is_set():

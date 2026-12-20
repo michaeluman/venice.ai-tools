@@ -35,7 +35,7 @@ class RequestWorker(QThread):
         """Execute the request and communicate its result on the GUI thread."""
         try:
             self.result_ready.emit(self.operation())
-        except (OSError, RuntimeError, ValueError) as exc:
+        except Exception as exc:
             self.failed.emit(str(exc))
 
 

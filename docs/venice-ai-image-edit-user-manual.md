@@ -35,6 +35,10 @@ current application run. Keep API keys out of source control.
 export VENICE_API_KEY="your-api-key"
 ```
 
+The [Character Editor](venice-ai-character-editor-user-manual.md) also opens this
+editing workspace for individual character views. In that session, use
+**Use This View** to return the selected revision to the character draft.
+
 ## 2. Start the editor and choose a model
 
 Launch the GUI from the repository root.
