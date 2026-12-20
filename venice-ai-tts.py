@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from markdown import markdown
 
 from modules.html_text_extractor import extract_text, extract_text_from_html
+from modules.qt_window import fit_window_to_available_screen
 from modules.tts import (
     TTS_MODELS,
     TextToSpeechError,
@@ -268,6 +269,7 @@ class TextToSpeechWindow(QMainWindow):
         self.setCentralWidget(central)
         self.restore_saved_paths()
         self.restore_saved_model()
+        fit_window_to_available_screen(self, center=True)
 
     def apply_style(self):
         """Apply dark GUI styling."""

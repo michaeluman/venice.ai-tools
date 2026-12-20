@@ -15,11 +15,12 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTextEdit,
+    QPushButton, QScrollArea, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTextEdit,
     QVBoxLayout, QWidget,
 )
 
 from modules.qt_theme import theme_palette
+from modules.qt_window import fit_window_to_available_screen
 from modules.suno_mcp import (
     authorization_chrome_profile, chrome_profiles, credentials_path, describe_error,
     set_authorization_chrome_profile,
@@ -157,6 +158,7 @@ class MusicProjectWindow(QMainWindow):
         self.set_theme(self.settings.value("appearance/theme", "light", type=str))
         self._set_draft(DEFAULT_DRAFT)
         self._update_controls()
+        fit_window_to_available_screen(self, center=True)
         if project_path:
             self.open_project(project_path)
 
@@ -310,7 +312,12 @@ class MusicProjectWindow(QMainWindow):
         splitter.addWidget(history_panel)
         splitter.setSizes([460, 680])
         layout.addWidget(splitter, 1)
-        self.setCentralWidget(central)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setMinimumSize(0, 0)
+        scroll.setWidget(central)
+        self.setCentralWidget(scroll)
         self.statusBar().showMessage("Ready")
 
     def _mode_changed(self, *_args):

@@ -70,6 +70,15 @@ After installing the dependencies in your virtual environment, run the same test
 QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 ```
 
+## Desktop window sizing
+
+Every desktop application bounds and centers its initial window within the
+current display's available work area. If a saved window position came from a
+larger or disconnected monitor, the application reduces and repositions it so
+the title bar and controls remain reachable. Content-heavy editors expose
+scrollbars on constrained displays while retaining their normal layout on
+larger screens.
+
 ## API key configuration
 
 Export the API key before starting a tool:

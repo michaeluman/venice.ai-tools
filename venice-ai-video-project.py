@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QStyle,
@@ -85,6 +86,7 @@ from modules.project_wizard import (
     LYRICS_FILE_FILTER, MODEL_KIND_LABELS, NewProjectWizard, OrganizeProjectDialog, RendererOptions, TitleVideoOptions,
     read_lyrics_file,
 )
+from modules.qt_window import fit_window_to_available_screen
 from modules.venice_pricing import image_unit_price, model_pricing, usd_amount
 
 from modules.video_project import (
@@ -1280,6 +1282,7 @@ class ProjectWindow(QMainWindow):
         self.apply_style()
         self.reload_characters()
         self._reset_project()
+        fit_window_to_available_screen(self, center=True)
 
     def startup_project(self, project_path=None):
         """Keep the editor behind the startup choice until a project is ready."""
@@ -1667,8 +1670,13 @@ class ProjectWindow(QMainWindow):
         actions.addWidget(self.estimate_button)
         actions.addWidget(self.generate_button)
         actions.addWidget(self.cancel_button)
+        tabs_scroll = QScrollArea()
+        tabs_scroll.setWidgetResizable(True)
+        tabs_scroll.setFrameShape(QScrollArea.NoFrame)
+        tabs_scroll.setMinimumSize(0, 0)
+        tabs_scroll.setWidget(self.tabs)
         layout = QVBoxLayout()
-        layout.addWidget(self.tabs, 1)
+        layout.addWidget(tabs_scroll, 1)
         layout.addLayout(actions)
         central = QWidget()
         central.setLayout(layout)

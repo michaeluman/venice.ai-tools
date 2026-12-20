@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QTextBrowser,
@@ -45,6 +46,7 @@ from modules.tts import (
     text_to_mp3,
     voices_for_model,
 )
+from modules.qt_window import fit_window_to_available_screen
 
 
 API_URL = "https://api.venice.ai/api/v1/chat/completions"
@@ -784,6 +786,7 @@ class StoryWriterWindow(QMainWindow):
 
         self.build_layout()
         self.apply_style()
+        fit_window_to_available_screen(self, center=True)
 
         shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         shortcut.activated.connect(self.send_prompt)
@@ -854,7 +857,12 @@ class StoryWriterWindow(QMainWindow):
 
         central = QWidget()
         central.setLayout(layout)
-        self.setCentralWidget(central)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setMinimumSize(0, 0)
+        scroll.setWidget(central)
+        self.setCentralWidget(scroll)
 
     @staticmethod
     def row(*widgets):

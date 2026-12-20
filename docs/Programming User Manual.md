@@ -1383,6 +1383,28 @@ assert palette.color(QPalette.ColorRole.Window).name() == "#202124"
 
 A desktop application can keep the theme name in `QSettings` and apply the corresponding palette during startup or when its preferences change.
 
+### Keeping Qt windows on the active display
+
+`modules.qt_window` provides shared geometry handling for every desktop entry
+point. Call `fit_window_to_available_screen()` after building the interface and
+restoring saved geometry. It bounds the size and position to the active
+screen's available work area; pass `center=True` for a new, unsaved window. A
+queued post-show pass measures native frame decorations, keeping Windows title
+bars and borders inside the work area as well as the Qt client geometry.
+
+```python
+from modules.qt_window import fit_window_to_available_screen
+
+self.build_layout()
+self.restoreGeometry(saved_geometry)
+fit_window_to_available_screen(self)
+```
+
+`available_screen_geometry(window, margin=16)` returns the same inset work-area
+rectangle for tests or additional placement logic. Content whose minimum size
+can exceed that rectangle should be placed in a resizable `QScrollArea`, with
+primary actions kept outside the scrolled region when they must remain visible.
+
 ## 17. Integration, testing and maintenance
 
 ### Calling synchronous APIs from a desktop application
@@ -1428,6 +1450,7 @@ The offscreen Qt platform allows GUI tests to run without a visible display. Med
 | [test_video_project.py](../tests/test_video_project.py) | Project and scene helpers, file organization and character library behavior. |
 | [test_video_project_image_to_video.py](../tests/test_video_project_image_to_video.py) | Image-to-video scene recurrence, opening image caching and resume behavior. |
 | [test_project_wizard.py](../tests/test_project_wizard.py) | Offscreen Qt project creation, opening and renderer/media settings. |
+| [test_qt_window.py](../tests/test_qt_window.py) | Oversized and off-screen geometry, centered startup placement and preservation of valid saved geometry. |
 | [test_slideshow_project.py](../tests/test_slideshow_project.py) | Slideshow timeline, project resources, cached stills and local rendering. |
 | [test_suno_music_project.py](../tests/test_suno_music_project.py) | Draft validation, music project persistence, lyrics export, songwriting and resumable Suno generation. |
 
