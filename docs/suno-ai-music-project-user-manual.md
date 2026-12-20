@@ -134,7 +134,7 @@ of source control and project files.
 
 3. Choose an existing parent directory, such as `~/Music/Projects`.
 4. The application creates a project subdirectory, a JSON project file, and the
-   audio and metadata folders. The project file and audio directory appear at
+   audio, metadata and character folders. The project file and audio directory appear at
    the top of the window.
 
 For this example, the directory structure is as follows.
@@ -144,12 +144,17 @@ Projects/
 └── Northern-Lights/
     ├── Northern-Lights.suno-music-project.json
     ├── audio/
+    ├── characters/
+    │   └── images/
     └── metadata/
 ```
 
 Spaces in the project name become hyphens in the directory and file names. The
 project name in the editor retains its original spelling. To continue an existing
 project, use **Open Project…** and select its `.suno-music-project.json` file.
+To prepare private character designs in the music project, open that JSON in
+the [Character Editor](venice-ai-character-editor-user-manual.md). Its saved
+definitions and images will reside in the project's `characters/` directory.
 
 ## 5. Choose the songwriting mode
 
@@ -322,6 +327,8 @@ Northern-Lights/
 │   ├── Northern-Lights-001-take-01-demo-take-01.wav
 │   ├── Northern-Lights-001-take-02-demo-take-02.mp3
 │   └── Northern-Lights-001-take-02-demo-take-02.wav
+├── characters/
+│   └── images/
 └── metadata/
     ├── lyrics.txt
     └── Northern-Lights-001-lyrics.txt

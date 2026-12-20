@@ -55,7 +55,7 @@ Model discovery and Suno tool discovery are read-only service calls. Image, spee
 ### Common conventions
 
 - Paths are usually strings or `pathlib.Path` values. Functions that use path methods directly require a `Path` object as documented.
-- Resource paths stored in modern project documents are relative to the project root when the asset is owned by the project. Shared character references are resolved through the separate character library. Legacy paths may be absolute or relative to the project document.
+- Resource paths stored in modern project documents are relative to the project root when the asset is owned by the project. Global and project-local character references are resolved through their respective libraries. Legacy paths may be absolute or relative to the project document.
 - Quantities such as subtitle positions, media durations, delays and slide durations use seconds. The slideshow renderer converts seconds to frame counts at 30 fps.
 - Synchronous API and media functions can take considerable time. Call them from a worker thread when integrating with PySide6. Suno MCP requests use `asyncio`.
 - Many media functions accept a `threading.Event` as a cancellation flag. Set the flag to request cancellation. The media helpers generally report cancellation through `OperationCancelled`. Suno generation records the paused status in the project.
@@ -82,6 +82,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Story Writer | [venice-ai-story-writer.py](../venice-ai-story-writer.py) | `tts` for narration. Venice chat and prompt management are implemented in the script. |
 | Image Generator | [venice-ai-image.py](../venice-ai-image.py) | `venice_pricing`, `tts` (credentials), `video_project` (character library). |
 | Image Editor | [venice-ai-image-edit.py](../venice-ai-image-edit.py) | `image_edit`, `image_edit_gui`. The executable dispatches to the CLI when arguments are supplied. |
+| Character Editor | [venice-ai-character-editor.py](../venice-ai-character-editor.py) | `character_editor`, `character_editor_gui`, `video_project`, `slideshow_project`, `image_edit`, `image_edit_gui`, `qt_theme`. |
 | Video Generator | [venice-ai-video.py](../venice-ai-video.py) | `music_video` for cancellation and subprocess execution. The script contains the video-model, quote, generation and stitching worker used by the Project Builder. |
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
@@ -95,6 +96,9 @@ The diagram shows the principal module relationships.
 ```mermaid
 flowchart TD
     Editor["Image Editor GUI / CLI"] --> Edit["image_edit"]
+    Character["Character Editor"] --> Edit
+    Character --> Slide
+    Character --> Video
     Edit --> Pricing["venice_pricing"]
     Edit --> TTS["tts (credentials and speech)"]
     Slide["Slideshow project"] --> Edit
@@ -115,6 +119,7 @@ flowchart TD
 | Programming task | Start with |
 | --- | --- |
 | Edit an image or keep revisions | `EditImage`, `edit_image()`, `EditSession` |
+| Generate or manage character views | `generate_character_views()`, `load_characters()`, `load_project_characters()`, `update_character()` |
 | Obtain current image pricing | `fetch_edit_models()`, `EditModel.base_price()`, `image_unit_price()` |
 | Synthesize narration | `text_to_mp3()`, `text_file_to_mp3()` |
 | Create portable media projects | `ProjectPaths`, `new_project_paths()`, `SlideshowProject`, `MusicProject` |
@@ -285,7 +290,7 @@ The Qt layer presents the reusable image session with two previews, model contro
 | --- | --- |
 | `run()` | Executes the callable in the background and emits the result or failure. Use the inherited `start()` method to launch the worker off the GUI thread. |
 | `result_ready(object)` | Signals a successful operation result. |
-| `failed(str)` | Signals an error message for a caught `OSError`, `RuntimeError` or `ValueError`. |
+| `failed(str)` | Signals an error message for an exception raised by the operation. |
 
 ### ImagePreview (QLabel)
 
@@ -493,6 +498,9 @@ The module provides shared project paths, cancellable subprocess execution, voca
 project/
 ├── audio/
 ├── images/
+├── characters/
+│   ├── characters.json    # created on first character save
+│   └── images/
 ├── metadata/
 ├── video/
 │   ├── scenes/
@@ -505,11 +513,14 @@ project/
 | `root` | Root directory. |
 | `audio` | Audio files, soundtracks and retained vocal stems. |
 | `images` | Images owned by the project. |
+| `characters` | Project-local character library directory. |
+| `character_images` | Project-local character reference-image directory. |
+| `character_library` | Path to the project-local `characters.json`. |
 | `scenes` | Intermediate independent video scenes and caches. |
 | `output` | Final rendered video files. |
 | `temporary` | Temporary working files. |
 | `metadata` | Project sidecar files such as lyrics and SRT. |
-| `resource_directories` | Tuple of the five persistent resource directories. |
+| `resource_directories` | Tuple of persistent resource directories, including the character directory and its image subdirectory. |
 | `create()` | Creates the resource and temporary directories and returns itself. |
 | `clean_temporary()` | Recursively removes the project's temporary directory, ignoring removal errors. Use after outstanding media operations have finished. |
 
@@ -634,13 +645,17 @@ print(video)
 
 Source file [modules/video_project.py](../modules/video_project.py).
 
-This module manages shared character descriptions and reference images, scene data, video probing, project creation and organization, cache paths, prompts and final audio muxing.
+This module manages global and project-local character descriptions and reference images, scene data, video probing, project creation and organization, cache paths, prompts and final audio muxing.
 
 ### Data classes
 
-`Character(name, description="", image_path="")` is a mutable dataclass representing a reusable character identity. The image path is optional. `Character.from_dict(value)` constructs a record from a mapping and strips surrounding whitespace from field values.
+`Character(name, description="", image_path="", generation_prompt="", side_image_path="", back_image_path="", scope="global")` is a mutable dataclass representing a reusable character identity. `image_path` is the primary reference and occupies the front view in the Character Editor. The side and back references and generation prompt are optional. `Character.from_dict(value)` restores the persisted fields and accepts legacy single-image records. `scope` is runtime metadata and is excluded from the library JSON.
 
-`Scene(number, duration_seconds, prompt="", character_names=[])` is a mutable dataclass representing a numbered clip, duration, prompt and list of names referring to the shared character library. Each instance owns its character-name list. `Scene.from_dict(value)` restores scene values and accepts missing optional fields.
+- `selection_key` is the legacy plain character name for global characters and `project:<name>` for project-local characters. The project builders store these keys in the existing `character_names` list.
+- `display_name` returns the plain name for global characters, or the name with a `(Project)` suffix for project-local characters.
+- `CHARACTER_IMAGE_FIELDS` lists the three persisted reference-path attributes.
+
+`Scene(number, duration_seconds, prompt="", character_names=[])` is a mutable dataclass representing a numbered clip, duration, prompt and list of selection keys referring to the global and project-local libraries. Each instance owns its character-name list. `Scene.from_dict(value)` restores scene values and accepts missing optional fields.
 
 Important constants are `APP_DATA_DIR` (under the user's local application data directory), `CHARACTERS_PATH` (the persistent library JSON), `TAIL_DURATIONS` (default supported scene lengths of 10, 15 and 30 seconds), and `SCENE_DURATION_TOLERANCE_SECONDS` (one second).
 
@@ -649,9 +664,58 @@ Important constants are `APP_DATA_DIR` (under the user's local application data 
 | Signature | Behavior |
 | --- | --- |
 | `load_characters(path=CHARACTERS_PATH)` | Reads character records and resolves their reference images to absolute paths. Imports available legacy external references into the library's image directory when needed. Returns a list of `Character` values, or an empty list for a missing library. |
-| `save_characters(characters, path=CHARACTERS_PATH, *, expected_contents=None)` | Imports external image files, persists library-relative image references using an atomic JSON update, and returns resolved character records. The optional prior-content check avoids overwriting a concurrent library update during migration. |
+| `save_characters(characters, path=CHARACTERS_PATH, *, expected_contents=None)` | Imports external image files, persists library-relative references using a locked atomic JSON update, and returns resolved character records. The optional prior-content check avoids overwriting a concurrent library update during migration. |
+| `update_character(original, updated, path=CHARACTERS_PATH)` | Creates (`original=None`), replaces or deletes (`updated=None`) one character under a write lock. Checks that the existing record still matches `original`, rejects duplicate names in that library, and returns the saved character or `None` after deletion. |
+| `load_project_characters(paths, global_characters=None)` | Combines the global library (or a supplied list) with characters from `paths.character_library`, marking the latter as project-local. Returns a combined list with distinct selection keys. |
+| `project_document_root(project_file, data)` | Resolves a video project's recorded media root, including legacy relative or absolute paths. |
 
-The default character library lives in `~/.local/share/venice-ai-video/characters.json`. Imported reference images live in a sibling `images/` directory. Library loading can modify the stored JSON if legacy references need migration. Use a dedicated temporary library path for tests and sample projects.
+The global character library lives in `~/.local/share/venice-ai-video/characters.json`. A project-local library lives in `<project>/characters/characters.json`. Each library has its own adjacent `images/` folder for copied references. Library loading can modify the stored JSON if legacy references need migration. Use a dedicated temporary library path for tests and sample projects.
+
+### Standalone character generation and editor
+
+Source files [modules/character_editor.py](../modules/character_editor.py) and
+[modules/character_editor_gui.py](../modules/character_editor_gui.py).
+
+| Signature | Behavior |
+| --- | --- |
+| `VIEWS` | Ordered mapping of `Front`, `Side` and `Back` to the three character image-path fields. |
+| `VIEW_DIRECTIONS` | Required angle instructions for each single-view generation. |
+| `character_project_paths(project_file)` | Validates a supported video, slideshow or Suno project document and returns its `ProjectPaths`. Video projects can have a separately recorded media root. |
+| `view_prompt(character, view)` | Combines the character name, description and authored generation prompt with the required angle, full-body composition and continuity instructions. |
+| `generation_settings(model, aspect_ratio)` | Validates applicable model framing and returns the shared text-image generation settings, choosing the advertised default or first resolution tier when available. |
+| `generate_character_views(character, text_model, edit_model, api_key, *, aspect_ratio="9:16", existing=None, on_view=None)` | Returns a mapping of the three view names to validated `EditImage` objects. Generates a front view from text, then uses that same front image for both side and back edits. `existing` is an optional mapping of completed decoded images to reuse. `on_view(view, image)` is called after each newly completed request, so successful views can be retained if a later request fails. |
+
+`CharacterEditorWindow(project_file=None, global_library=CHARACTERS_PATH)` is a
+Qt window holding the current character library, selected original record,
+editable draft, temporary image snapshots and background request worker.
+`library_path` returns the current library JSON path. `set_theme(theme)` applies
+the shared Qt palette (`"light"` or `"dark"`) and stores the selection in
+`VeniceAI/CharacterEditor` QSettings. `generated_view(str, object)` relays
+completed views to the GUI thread. `closeEvent(event)` resolves unsaved work
+and cleans up the temporary images after the request worker finishes.
+
+`CharacterViewEditor(parent, view, path, api_key, model, on_accept)` extends
+`ImageEditorWindow` using the selected character view and the inherited image
+revision session. Its `save_image()` action returns the chosen `EditImage` to
+`on_accept` and closes after successful acceptance. The callback returns a
+boolean. The editor uses the same application palette as the parent. The
+module's `main(argv=None)` accepts an optional existing project document path
+and starts the desktop event loop.
+
+Example of storing a private character definition in an existing project.
+
+```python
+from pathlib import Path
+from modules.music_video import ProjectPaths
+from modules.video_project import Character, update_character, load_project_characters
+
+paths = ProjectPaths(Path("/path/to/project"))
+character = update_character(
+    None, Character("Mara", "Red expedition coat", generation_prompt="Graphic novel style"),
+    paths.character_library,
+)
+cast = load_project_characters(paths)
+```
 
 ### Media probing and scene planning
 
@@ -678,10 +742,10 @@ The default character library lives in `~/.local/share/venice-ai-video/character
 | `remap_project_assets(data, paths, project_file, moved)` | Returns a deep-copied project dictionary with known resource references updated after relocation. Preserves the document version. |
 | `organize_project_document(paths, project_file, data, destinations)` | Validates user-selected relocations, installs destination copies or links without filename collisions, saves updated references and removes the originals after successful publication. Returns `(updated_data, moved_mapping, remaining_originals)`. |
 | `create_project_document(paths, project_file, data, *, organize_assets=False)` | Creates the resource layout and installs selected audio, starting image and title image into the project. Can organize recognized loose files. Publishes the initial JSON exclusively, updating the supplied dictionary's owned resource paths. Returns the list of originals that could not be removed after organization. |
-| `build_scene_prompt(overall_style, scene, characters, model_id, *, include_reference_images=True)` | Builds a scene prompt combining style, selected character descriptions, scene number/duration, instructions and optional image tags. Uses Seedance-style tags for Seedance model IDs and other reference tags for other models. |
+| `build_scene_prompt(overall_style, scene, characters, model_id, *, include_reference_images=True)` | Builds a scene prompt combining style, selected character descriptions resolved by selection key, scene number/duration, instructions and optional primary-image tags. Uses Seedance-style tags for Seedance model IDs and other reference tags for other models. |
 | `save_project(path, payload)` | Writes a JSON payload using an adjacent temporary file and replaces the project document. Creates parent directories. |
 
-The organization APIs accept mappings of source `Path` objects to destinations within `ProjectPaths.resource_directories`. Existing destination names are preserved by allocating suffixed filenames. Organization verifies the saved project has not changed before updating it and publishes the new references before removing originals.
+The organization APIs accept mappings of source `Path` objects to ordinary media destinations within `ProjectPaths.resource_directories`. The private character library directory and its image folder are excluded from the organizer. Existing destination names are preserved by allocating suffixed filenames. Organization verifies the saved project has not changed before updating it and publishes the new references before removing originals.
 
 The usual project wizard data includes `version`, `project_name`, `output_directory`, `audio_path`, `audio_seconds`, `remove_generated_audio`, `video_model`, `video_model_kind`, `render_settings`, `starting_image_path`, `overall_style`, `scenes` and `music_video`. In particular, `create_project_document()` expects the `audio_path`, `starting_image_path` and nested `music_video.title_image_path` keys even when no media is supplied.
 
@@ -919,7 +983,7 @@ app.exec()
 
 Source file [modules/slideshow_project.py](../modules/slideshow_project.py).
 
-The slideshow module manages soundtrack-driven presentations in which every slide is a still image. It can use manually supplied stills, generate new images, or generate stills from the shared character library. Rendering is done locally with FFmpeg once the stills are available.
+The slideshow module manages soundtrack-driven presentations in which every slide is a still image. It can use manually supplied stills, generate new images, or generate stills from the global and project-local character libraries. Rendering is done locally with FFmpeg once the stills are available.
 
 ### Constants and settings
 
@@ -971,13 +1035,14 @@ The slideshow module manages soundtrack-driven presentations in which every slid
 | --- | --- |
 | `plan_slides(seconds, interval)` | Returns the list of `Slide` objects covering the soundtrack duration at the desired interval. Shortens the last slide to fit. |
 | `timeline_frames(slides, seconds)` | Returns a list of frame counts totaling the soundtrack length rounded up to whole frames. The last slide is extended or shortened as needed. |
-| `frame_size(settings, image=False)` | Returns `(width, height)` for the selected canvas. For image generation it uses a 1,024-pixel long edge rounded to multiples of 64. Video dimensions follow the configured resolution and aspect ratio. |
+| `frame_size(settings, image=False)` | Returns `(width, height)` for the selected canvas. For image generation it accepts positive integer aspect ratios and uses a 1,024-pixel long edge rounded to multiples of 64. Video dimensions follow the configured resolution and aspect ratio. |
 | `fetch_image_models(api_key)` | Discovers text-to-image models and edit models, returning `(text_models, edit_models)` lists. |
-| `slide_inputs(project, slide, characters)` | Returns `(prompt, references)` using overall style, selected character descriptions and ordered, deduplicated reference image paths. Validates reference mode and nonempty instructions. |
+| `slide_inputs(project, slide, characters)` | Returns `(prompt, references)` using overall style, selected character descriptions resolved by selection key, and ordered, deduplicated primary reference image paths. Validates reference mode and nonempty instructions. |
 | `image_plan(project, slide, characters)` | Returns `(destination, prompt, references)`. For a manual image it returns the existing path, empty prompt and empty reference list. Generated stills use a signature-based filename for cache reuse. |
 | `title_plan(project)` | Returns the equivalent plan for the existing or generated title still, or `None` when the title is disabled. |
 | `usable_image(path)` | Returns whether a still can be loaded and decoded. |
 | `validate_still_request(project, plan, text_models, edit_models)` | Resolves the selected model, checks prompt and reference upload constraints, and returns `(model, images)`, where images contains decoded `EditImage` references. |
+| `generate_text_image(settings, prompt, model, api_key)` | Sends a single text-to-image request using model-aware `image_sizing`, `image_resolution` and `aspect_ratio` settings, decodes the response and returns an `EditImage`. |
 | `generate_still(project, plan, api_key, text_models, edit_models, cancel)` | Reuses a readable cached image or generates the missing still. Uses text generation, single editing or multi-image editing depending on the references. Returns the image `Path`, validating the service result before saving it. |
 
 The still cache key changes with the prompt, model, framing, reference-image contents, slide identity and revision. Increment the slide revision when requesting a new generation from the same inputs. The same mechanism supports title regeneration through `title_revision`. Cancellation during a service call can still leave a completed, validated still in the cache for reuse.
@@ -1137,7 +1202,7 @@ Each generation record contains a sequential number, creation/update times, stat
 | --- | --- |
 | `paths` (property) | Returns the `ProjectPaths` associated with the music project. |
 | `slug` (property) | Produces the safe output filename prefix. |
-| `create(parent, name)` (class method) | Creates an exclusive new music project file and its audio and metadata directories. Requires an existing parent directory. |
+| `create(parent, name)` (class method) | Creates an exclusive new music project file and its audio, metadata and character directories. Requires an existing parent directory. |
 | `load(file)` (class method) | Validates and restores a version-2 Suno music project, supplies missing draft defaults, creates media directories and repairs lyric exports when needed. |
 | `save()` | Exports current and generation-specific sung lyrics, then atomically updates the project JSON. |
 | `new_generation(draft)` | Validates the draft, assigns a unique idempotency key and sequential generation number, stores the pending record and returns that record. This is a local operation. |
@@ -1352,6 +1417,7 @@ The offscreen Qt platform allows GUI tests to run without a visible display. Med
 
 | Test module | Principal coverage |
 | --- | --- |
+| [test_character_editor.py](../tests/test_character_editor.py) | Three-view requests, partial generation recovery, scoped character persistence, conflict handling, theme settings and GUI image editing. |
 | [test_image_edit.py](../tests/test_image_edit.py) | Model pricing, image request payloads, sequential revision handling and preservation after a failed request. |
 | [test_music_video.py](../tests/test_music_video.py) | Paths, lyric timing, subtitle validation, vocal transcription recovery, cancellation and local rendering. |
 | [test_video_project.py](../tests/test_video_project.py) | Project and scene helpers, file organization and character library behavior. |
