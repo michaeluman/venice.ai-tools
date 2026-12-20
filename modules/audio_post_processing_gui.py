@@ -10,18 +10,21 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from modules.audio_post_processing import (
-    AudioProject, TrackSettings, create_project, export_stems, render_mix,
+    AudioProject, AudioTrack, TrackSettings, build_waveforms, create_project, export_stems, render_mix,
     render_track, separate_project,
 )
+from modules.audio_timeline import SAMPLE_RATE, TimelineEdit
+from modules.audio_timeline_gui import AudioTimelineWidget
 from modules.music_video import OperationCancelled
 from modules.qt_theme import theme_palette
 
@@ -74,9 +77,18 @@ class AudioPostProcessingWindow(QMainWindow):
         self._pending_position = None
         self._preview_files = tempfile.TemporaryDirectory(prefix="audio-preview-")
         self._preview_number = 0
+        self._waveforms_pending = False
+        self._waveforms_loading = False
+        self._waveform_range = None
+        self._cached_waveforms = {}
+        self._source_frames = 0
+        self._cursor_frame = 0
+        self._playback_offset = 0
+        self._ignore_position = False
+        self._selection_playback = False
 
         self.setWindowTitle("Audio Post-Processing")
-        self.resize(1120, 670)
+        self.resize(1320, 900)
         self.audio_output = QAudioOutput(self)
         self.player = QMediaPlayer(self)
         self.player.setAudioOutput(self.audio_output)
@@ -126,7 +138,22 @@ class AudioPostProcessingWindow(QMainWindow):
         separation_layout.addWidget(self.source_folder_button)
         layout.addWidget(separation)
 
-        workspace = QHBoxLayout()
+        self.tabs = QTabWidget()
+        self.timeline = AudioTimelineWidget()
+        self.timeline.seekRequested.connect(self._seek_frame)
+        self.timeline.trackSelected.connect(self._timeline_track_selected)
+        self.timeline.trackStateChanged.connect(self._timeline_track_changed)
+        self.timeline.editRequested.connect(self._edit_timeline)
+        self.timeline.undoRequested.connect(self._undo_timeline)
+        self.timeline.redoRequested.connect(self._redo_timeline)
+        self.timeline.playSelectionRequested.connect(self._play_selection)
+        self.timeline.exportSelectionRequested.connect(self._export_selection)
+        self.timeline.refreshRequested.connect(self._queue_waveforms)
+        self.timeline.loop.toggled.connect(self._update_loop)
+        self.tabs.addTab(self.timeline, "Timeline")
+        mixer_page = QWidget()
+        workspace = QHBoxLayout(mixer_page)
+        workspace.setContentsMargins(0, 4, 0, 0)
         mixer = QGroupBox("Mixer")
         mixer_layout = QVBoxLayout(mixer)
         self.table = QTableWidget(0, 5)
@@ -151,7 +178,6 @@ class AudioPostProcessingWindow(QMainWindow):
         mixer_controls.addStretch()
         self.preview_track_button = QPushButton("Preview selected track")
         self.preview_track_button.clicked.connect(self._preview_track)
-        mixer_controls.addWidget(self.preview_track_button)
         mixer_layout.addLayout(mixer_controls)
         workspace.addWidget(mixer, 3)
 
@@ -189,7 +215,13 @@ class AudioPostProcessingWindow(QMainWindow):
         effects_layout.addRow(self.reset_button)
         effects_layout.addRow(QLabel("Select a track to shape its sound.\nEdits are applied when previewing or exporting."))
         workspace.addWidget(self.effects, 2)
-        layout.addLayout(workspace, 1)
+        self.tabs.addTab(mixer_page, "Mixer")
+        layout.addWidget(self.tabs, 1)
+        for keys, callback in (("Ctrl+Z", self._undo_timeline),
+                               ("Ctrl+Shift+Z", self._redo_timeline),
+                               ("Ctrl+Y", self._redo_timeline)):
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.activated.connect(callback)
 
         transport = QGroupBox("Listen and compare")
         transport_layout = QVBoxLayout(transport)
@@ -201,8 +233,9 @@ class AudioPostProcessingWindow(QMainWindow):
         self.original_button.clicked.connect(self._preview_original)
         self.mix_button.clicked.connect(self._preview_mix)
         self.pause_button.clicked.connect(self._toggle_playback)
-        self.stop_button.clicked.connect(self.player.stop)
-        for button in (self.original_button, self.mix_button, self.pause_button, self.stop_button):
+        self.stop_button.clicked.connect(self._stop_playback)
+        for button in (self.original_button, self.mix_button, self.preview_track_button,
+                       self.pause_button, self.stop_button):
             playback_buttons.addWidget(button)
         playback_buttons.addStretch()
         playback_buttons.addWidget(QLabel("Playback volume"))
@@ -217,7 +250,7 @@ class AudioPostProcessingWindow(QMainWindow):
         self.playback_label = QLabel("Ready")
         self.seek = QSlider(Qt.Horizontal)
         self.seek.setRange(0, 0)
-        self.seek.sliderMoved.connect(self.player.setPosition)
+        self.seek.sliderMoved.connect(lambda ms: self._seek_frame(round(ms * SAMPLE_RATE / 1000)))
         self.time_label = QLabel("0:00 / 0:00")
         seek_layout.addWidget(self.playback_label)
         seek_layout.addWidget(self.seek, 1)
@@ -261,6 +294,10 @@ class AudioPostProcessingWindow(QMainWindow):
         self.preview_track_button.setEnabled(selected)
         self.cancel_button.setEnabled(not idle)
         self.progress.setVisible(not idle)
+        self.timeline.setEnabled(ready)
+        self.timeline.refresh_controls()
+        self.pause_button.setEnabled(ready)
+        self.stop_button.setEnabled(ready)
 
     def _project_changed(self):
         self.dirty = True
@@ -273,8 +310,7 @@ class AudioPostProcessingWindow(QMainWindow):
             self.project_label.setToolTip(str(self.project.project_file))
 
     def _apply_project(self, project):
-        self.player.stop()
-        self.player.setSource(QUrl())
+        self._clear_playback()
         self.playback_label.setText("Ready")
         self.project = project
         self.dirty = False
@@ -283,6 +319,14 @@ class AudioPostProcessingWindow(QMainWindow):
         with QSignalBlocker(self.master):
             self.master.setValue(project.master_gain)
         self._populate_tracks()
+        self._source_frames = 0
+        self._cursor_frame = 0
+        self.seek.setRange(0, 0)
+        self.time_label.setText("0:00.000 / 0:00.000")
+        self.timeline.selected_name = ""
+        self.timeline.cursor = 0
+        self.timeline.selection = None
+        self._queue_waveforms(reset=True)
         self._refresh_controls()
 
     def _populate_tracks(self):
@@ -312,6 +356,7 @@ class AudioPostProcessingWindow(QMainWindow):
             self._refresh_controls()
             return
         track = self.project.tracks[row]
+        self.timeline.select_track(track.name)
         self.effect_track.setText(track.name)
         blockers = [QSignalBlocker(widget) for widget in self.effect_widgets.values()]
         try:
@@ -339,6 +384,7 @@ class AudioPostProcessingWindow(QMainWindow):
         track = self.project.tracks[row]
         settings = replace(track.settings, **{key: value})
         self.project.tracks[row] = replace(track, settings=settings)
+        self.timeline.update_track_settings(self.project.tracks[row])
         self._project_changed()
 
     def _effect_changed(self, key, value):
@@ -381,7 +427,7 @@ class AudioPostProcessingWindow(QMainWindow):
         if not self.dirty:
             return True
         result = QMessageBox.question(
-            self, "Save mixer settings?", "Save changes to the current audio project?",
+            self, "Save project changes?", "Save changes to the current audio project?",
             QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
             QMessageBox.Save,
         )
@@ -436,7 +482,9 @@ class AudioPostProcessingWindow(QMainWindow):
     def _start_job(self, text, operation, on_success):
         if self.worker is not None:
             return
+        self._ignore_position = True
         self.player.stop()
+        self._ignore_position = False
         self.status.setText(text)
         self._on_job_success = on_success
         self.worker = AudioWorker(operation, self)
@@ -453,6 +501,8 @@ class AudioPostProcessingWindow(QMainWindow):
     @Slot(str)
     def _job_failed(self, text):
         self.status.setText(text.splitlines()[0])
+        if self._waveforms_loading:
+            self.timeline.set_busy("Waveforms unavailable. Use Refresh waveforms to retry.")
         if text != "Operation cancelled.":
             QMessageBox.critical(self, "Audio processing failed", text)
 
@@ -461,7 +511,10 @@ class AudioPostProcessingWindow(QMainWindow):
         self.worker.deleteLater()
         self.worker = None
         self._on_job_success = None
+        self._waveforms_loading = False
         self._refresh_controls()
+        if self._waveforms_pending:
+            self._load_waveforms()
 
     def _cancel_job(self):
         if self.worker:
@@ -469,41 +522,180 @@ class AudioPostProcessingWindow(QMainWindow):
             self.cancel_button.setEnabled(False)
             self.status.setText("Cancelling…")
 
+    def _queue_waveforms(self, *, reset=False):
+        if self.project is None:
+            return
+        visible = self.timeline.visible_range()
+        fit_all = visible and visible[0] <= 0 and visible[1] >= self.timeline.frames / SAMPLE_RATE - 0.001
+        self._waveform_range = None if reset or fit_all else visible
+        self._waveforms_pending = True
+        self.timeline.set_busy("Preparing synchronized waveforms…")
+        if self.worker is None:
+            self._load_waveforms()
+
+    def _load_waveforms(self):
+        self._waveforms_pending = False
+        self._waveforms_loading = True
+        directory = Path(self._preview_files.name) / "waveforms"
+        directory.mkdir(exist_ok=True)
+        self._start_job("Preparing synchronized waveforms…",
+                        lambda cancel: build_waveforms(self.project, directory, cancel,
+                                                       previous=self._cached_waveforms),
+                        self._waveforms_ready)
+
+    def _waveforms_ready(self, result):
+        self._source_frames, data = result
+        length = self.project.timeline.length(self._source_frames)
+        self._cursor_frame = min(self._cursor_frame, length)
+        self.timeline.cursor = self._cursor_frame
+        self.timeline.set_waveforms(self.project, self._source_frames, data,
+                                    visible_range=self._waveform_range)
+        current = {waveform.path for waveform in data.values()}
+        for waveform in self._cached_waveforms.values():
+            if waveform.path not in current:
+                waveform.path.unlink(missing_ok=True)
+        self._cached_waveforms = data
+        self.seek.setMaximum(round(length * 1000 / SAMPLE_RATE))
+        self._set_cursor(self._cursor_frame)
+        self.status.setText("Waveforms ready. Select a range or click to seek.")
+
+    def _timeline_track_selected(self, name):
+        if self.project:
+            for row, track in enumerate(self.project.tracks):
+                if track.name == name:
+                    if row != self.table.currentRow():
+                        self.table.setCurrentCell(row, 0)
+                    return
+
+    def _timeline_track_changed(self, name, key, value):
+        for row, track in enumerate(self.project.tracks):
+            if track.name == name:
+                column = 3 if key == "mute" else 4
+                self.table.cellWidget(row, column).setChecked(value)
+                return
+
+    def _edit_timeline(self, kind):
+        if self.worker or not self.timeline.ready:
+            return
+        if kind == "split":
+            start = end = self._cursor_frame
+        elif self.timeline.selection:
+            start, end = self.timeline.selection
+        else:
+            return
+        track = None if self.timeline.scope.currentData() else self.timeline.selected_name
+        try:
+            edit = TimelineEdit(kind, start, end, track)
+            history = self.project.timeline.append(edit, self._source_frames)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        if kind == "cut":
+            self._cursor_frame = start
+            self.timeline.selection = None
+        elif kind == "trim" and track is None:
+            self._cursor_frame = 0
+            self.timeline.selection = None
+        self._change_history(history)
+
+    def _undo_timeline(self):
+        if self.project and self.worker is None and self.project.timeline.cursor:
+            self.timeline.selection = None
+            self._change_history(self.project.timeline.undo())
+
+    def _redo_timeline(self):
+        if self.project and self.worker is None and self.project.timeline.cursor < len(self.project.timeline.edits):
+            self.timeline.selection = None
+            self._change_history(self.project.timeline.redo())
+
+    def _change_history(self, history):
+        self._clear_playback()
+        self.playback_label.setText("Ready")
+        self.project.timeline = history
+        self._project_changed()
+        self._queue_waveforms()
+
     def _preview_path(self):
         self._preview_number += 1
         return Path(self._preview_files.name) / f"preview-{self._preview_number}.wav"
 
     def _preview_original(self):
-        self._play(self.project.source, "Original", self.player.position())
+        position = self._cursor_frame
+        if not self.project.timeline.active:
+            self._play(self.project.source, "Original", position)
+            return
+        track = AudioTrack("Original", self.project.source)
+        self._render_preview("Original", position, track, enhancements=False)
 
     def _preview_mix(self):
-        path = self._preview_path()
-        position = self.player.position()
-        self._start_job("Rendering current mix…",
-                        lambda cancel: render_mix(self.project, path, cancel),
-                        lambda result: self._mix_ready(result, position))
-
-    def _mix_ready(self, path, position):
-        self._play(path, "Remix", position)
+        self._render_preview("Remix", self._cursor_frame)
 
     def _preview_track(self):
-        track = self.project.tracks[self.table.currentRow()]
-        path = self._preview_path()
-        self._start_job(f"Rendering {track.name}…",
-                        lambda cancel: render_track(track, path, cancel),
-                        lambda result: self._play(result, track.name))
+        if self.tabs.currentWidget() == self.timeline and self.timeline.ready:
+            name = self.timeline.selected_name
+            track = next((track for track in self.project.tracks if track.name == name), None)
+            if track is None:
+                self._preview_original()
+                return
+        else:
+            track = self.project.tracks[self.table.currentRow()]
+        self._render_preview(track.name, self._cursor_frame, track)
 
-    def _play(self, path, label, position=0):
-        self.player.stop()
+    def _render_preview(self, label, position, track=None, *, frame_range=None, enhancements=True):
+        path = self._preview_path()
+        self._start_job(f"Rendering {label.lower()}…",
+                        lambda cancel: self._render_target(path, cancel, track, frame_range, enhancements),
+                        lambda result: self._play(result, label, position, frame_range))
+
+    def _render_target(self, path, cancel, track, frame_range, enhancements):
+        if track is None:
+            return render_mix(self.project, path, cancel, frame_range=frame_range)
+        return render_track(track, path, cancel, project=self.project, frame_range=frame_range,
+                            enhancements=enhancements)
+
+    def _selection_target(self):
+        target = self.timeline.play_target.currentData()
+        if target == "mix":
+            return "Remix", None, True
+        if target == "original":
+            return "Original", AudioTrack("Original", self.project.source), False
+        name = self.timeline.selected_name
+        track = next((track for track in self.project.tracks if track.name == name), None)
+        if track is None:
+            return "Original", AudioTrack("Original", self.project.source), False
+        return track.name, track, True
+
+    def _play_selection(self):
+        if self.worker or not self.timeline.selection:
+            return
+        label, track, enhancements = self._selection_target()
+        self._render_preview(f"{label} selection", self.timeline.selection[0], track,
+                             frame_range=self.timeline.selection, enhancements=enhancements)
+
+    def _export_selection(self):
+        if self.worker or not self.timeline.selection:
+            return
+        label, track, enhancements = self._selection_target()
+        frame_range = self.timeline.selection
+        default = self.project.root / f"{label.lower()}-selection.wav"
+        path, _ = QFileDialog.getSaveFileName(self, "Export selected audio", str(default), "WAV (*.wav)")
+        if path:
+            if not path.lower().endswith(".wav"):
+                path += ".wav"
+            self._start_job("Exporting selected audio…",
+                            lambda cancel: self._render_target(path, cancel, track, frame_range, enhancements),
+                            lambda result: self.status.setText(f"Exported {result}"))
+
+    def _play(self, path, label, position=0, frame_range=None):
+        self._clear_playback()
         self.playback_label.setText(label)
         self.status.setText(f"Playing {label.lower()}.")
-        self._pending_position = max(0, position)
-        url = QUrl.fromLocalFile(str(path))
-        if self.player.source() == url:
-            self.player.setPosition(min(position, self.player.duration()))
-            self._pending_position = None
-        else:
-            self.player.setSource(url)
+        self._selection_playback = frame_range is not None
+        self._playback_offset = frame_range[0] if frame_range else 0
+        self._pending_position = max(0, round((position - self._playback_offset) * 1000 / SAMPLE_RATE))
+        self._set_cursor(position)
+        self._update_loop()
+        self.player.setSource(QUrl.fromLocalFile(str(path)))
         self.player.play()
         self._prune_previews(path)
 
@@ -515,32 +707,75 @@ class AudioPostProcessingWindow(QMainWindow):
                 except OSError:
                     pass
 
+    def _clear_playback(self):
+        self._ignore_position = True
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self._ignore_position = False
+        self._playback_offset = 0
+        self._selection_playback = False
+        self._pending_position = None
+        self.player.setLoops(QMediaPlayer.Loops.Once)
+
+    def _update_loop(self, *_):
+        loops = QMediaPlayer.Loops.Infinite if self._selection_playback and self.timeline.loop.isChecked() else QMediaPlayer.Loops.Once
+        self.player.setLoops(loops)
+
     def _media_status(self, status):
         if self._pending_position is not None and status in (
             QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia,
         ):
-            self.player.setPosition(min(self._pending_position, self.player.duration()))
+            position = min(self._pending_position, self.player.duration())
             self._pending_position = None
+            self.player.setPosition(position)
 
     def _toggle_playback(self):
         if self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.pause()
         elif not self.player.source().isEmpty():
             self.player.play()
+        elif self.project and self.worker is None:
+            self._preview_mix()
+
+    def _stop_playback(self):
+        self.player.stop()
+        self._set_cursor(self._playback_offset)
+
+    def _seek_frame(self, frame):
+        local_frame = frame - self._playback_offset
+        duration = round(self.player.duration() * SAMPLE_RATE / 1000)
+        if not self.player.source().isEmpty():
+            if 0 <= local_frame <= duration:
+                self.player.setPosition(round(local_frame * 1000 / SAMPLE_RATE))
+            else:
+                self._clear_playback()
+                self.playback_label.setText("Ready")
+        self._set_cursor(frame)
 
     def _duration_changed(self, duration):
-        self.seek.setMaximum(duration)
+        if not self._source_frames and not self._ignore_position:
+            self.seek.setMaximum(duration)
         self._position_changed(self.player.position())
 
     def _position_changed(self, position):
+        if self._ignore_position or self._pending_position is not None or self.player.source().isEmpty():
+            return
+        self._set_cursor(self._playback_offset + round(position * SAMPLE_RATE / 1000))
+
+    def _set_cursor(self, frame):
+        limit = (self.project.timeline.length(self._source_frames) if self._source_frames
+                 else round(self.player.duration() * SAMPLE_RATE / 1000))
+        self._cursor_frame = min(limit, max(0, frame))
+        self.timeline.set_cursor(self._cursor_frame)
+        position = round(self._cursor_frame * 1000 / SAMPLE_RATE)
         if not self.seek.isSliderDown():
             self.seek.setValue(position)
-        self.time_label.setText(f"{self._format_time(position)} / {self._format_time(self.player.duration())}")
+        self.time_label.setText(f"{self._format_time(position)} / {self._format_time(round(limit * 1000 / SAMPLE_RATE))}")
 
     @staticmethod
     def _format_time(milliseconds):
-        minutes, seconds = divmod(max(0, milliseconds) // 1000, 60)
-        return f"{minutes}:{seconds:02d}"
+        minutes, seconds = divmod(max(0, milliseconds) / 1000, 60)
+        return f"{int(minutes)}:{seconds:06.3f}"
 
     def _playback_error(self, error, message):
         if error != QMediaPlayer.NoError:

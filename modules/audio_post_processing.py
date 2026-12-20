@@ -14,13 +14,16 @@ from pathlib import Path
 import numpy as np
 
 from modules.music_video import OperationCancelled, run_cancellable, stored_project_path
+from modules.audio_timeline import (
+    SAMPLE_RATE, AudioTimeline, TimelineEdit, materialize_audio, source_frame_count,
+    waveform_data,
+)
 
 
 STEM_MODELS = {
     "htdemucs": ("vocals", "drums", "bass", "other"),
     "htdemucs_6s": ("vocals", "drums", "bass", "guitar", "piano", "other"),
 }
-SAMPLE_RATE = 44100
 MAX_PEAK = 0.95
 
 
@@ -76,6 +79,19 @@ class AudioProject:
     tracks: list[AudioTrack]
     model: str = "htdemucs"
     master_gain: float = 0.0
+    timeline: AudioTimeline = field(default_factory=AudioTimeline)
+
+    @property
+    def source_frames(self):
+        """Return the original WAV duration at the project sample rate."""
+        return source_frame_count(self.source)
+
+    @property
+    def timeline_tracks(self):
+        """Return the original reference and each independent current stem."""
+        if any(track.name == "Original" for track in self.tracks):
+            return list(self.tracks)
+        return [AudioTrack("Original", self.source), *self.tracks]
 
     @property
     def project_file(self):
@@ -93,11 +109,15 @@ class AudioProject:
         _asset_path(root, stored_project_path(self.source, root))
         for track in self.tracks:
             _asset_path(root, stored_project_path(track.path, root))
+        if self.timeline.edits:
+            self.timeline.validate(self.source_frames)
         payload = {
-            "version": 1,
+            "version": 2,
             "source": stored_project_path(self.source, self.root),
             "model": self.model,
             "master_gain": self.master_gain,
+            "timeline": {"edits": [asdict(edit) for edit in self.timeline.edits],
+                         "cursor": self.timeline.cursor},
             "tracks": [
                 {"name": track.name, "path": stored_project_path(track.path, self.root),
                  "settings": asdict(track.settings)}
@@ -121,11 +141,11 @@ class AudioProject:
 
     @classmethod
     def load(cls, project_file):
-        """Load a version-1 project, resolving its audio assets relative to the JSON."""
+        """Load version-1 or version-2 projects with relative audio assets."""
         project_file = Path(project_file).resolve()
         with project_file.open(encoding="utf-8") as stream:
             data = json.load(stream)
-        if data.get("version") != 1:
+        if data.get("version") not in (1, 2):
             raise ValueError("Unsupported audio project version.")
         model = data["model"]
         if model not in STEM_MODELS:
@@ -141,7 +161,12 @@ class AudioProject:
             raise ValueError("Project must contain uniquely named tracks.")
         gain = data.get("master_gain", 0.0)
         _validate_master_gain(gain)
-        return cls(root, source, tracks, model, gain)
+        history = data.get("timeline", {})
+        timeline = AudioTimeline(tuple(TimelineEdit(**item) for item in history.get("edits", [])),
+                                 history.get("cursor", 0))
+        if timeline.edits:
+            timeline.validate(source_frame_count(source))
+        return cls(root, source, tracks, model, gain, timeline)
 
 
 def _asset_path(root, value):
@@ -264,7 +289,8 @@ def track_filters(settings):
     return ",".join(filters)
 
 
-def _render(tracks, output, master_gain, cancel_event):
+def _render(tracks, output, master_gain, cancel_event, timeline=None,
+            source_frames=None, frame_range=None, *, enhancements=True):
     """Render filtered stems as float PCM, then protect peaks on 24-bit WAV export."""
     _validate_master_gain(master_gain)
     _check_cancelled(cancel_event)
@@ -283,10 +309,20 @@ def _render(tracks, output, master_gain, cancel_event):
         command = [ffmpeg, "-nostdin", "-v", "error", "-y"]
         graph = []
         labels = []
+        edited = timeline is not None and (frame_range is not None
+                                           or any(timeline.changes_audio(track.name) for track in tracks))
         for index, track in enumerate(tracks):
-            command.extend(["-i", track.path])
+            filters = track_filters(track.settings) if enhancements else track_filters(TrackSettings())
+            if edited:
+                pcm = scratch / f"track-{index}.f32"
+                materialize_audio(track.path, pcm, timeline, track.name, source_frames,
+                                  cancel_event, filters)
+                command.extend(["-f", "f32le", "-ar", str(SAMPLE_RATE), "-ac", "2", "-i", pcm])
+                filters = "anull"
+            else:
+                command.extend(["-i", track.path])
             label = f"t{index}"
-            graph.append(f"[{index}:a:0]{track_filters(track.settings)}[{label}]")
+            graph.append(f"[{index}:a:0]{filters}[{label}]")
             labels.append(f"[{label}]")
         if len(tracks) > 1:
             graph.append("".join(labels) + f"amix=inputs={len(tracks)}:normalize=0:duration=longest[mixed]")
@@ -310,9 +346,13 @@ def _render(tracks, output, master_gain, cancel_event):
         if not raw.stat().st_size:
             raise RuntimeError("Audio processing produced no samples.")
         scale = min(1.0, MAX_PEAK / peak) if peak else 1.0
+        final_filters = f"volume={scale:.12g}"
+        if frame_range is not None:
+            start, end = frame_range
+            final_filters += f",atrim=start_sample={start}:end_sample={end},asetpts=PTS-STARTPTS"
         run_cancellable(
             [ffmpeg, "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(SAMPLE_RATE),
-             "-ac", "2", "-i", raw, "-af", f"volume={scale:.12g}",
+             "-ac", "2", "-i", raw, "-af", final_filters,
              "-c:a", "pcm_s24le", encoded],
             cancel_event,
         )
@@ -329,15 +369,64 @@ def _protected_output(project, output):
     return output
 
 
-def render_mix(project, output, cancel_event=None):
+def _render_project_tracks(project, tracks, output, gain, cancel_event, frame_range=None,
+                           *, enhancements=True):
+    source_frames = project.source_frames if project.timeline.active or frame_range is not None else None
+    if frame_range is not None:
+        start, end = frame_range
+        if (type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= project.timeline.length(source_frames)):
+            raise ValueError("Choose a valid audio selection.")
+    return _render(tracks, output, gain, cancel_event, project.timeline, source_frames,
+                   frame_range, enhancements=enhancements)
+
+
+def render_mix(project, output, cancel_event=None, *, frame_range=None):
     """Render the audible tracks to a stereo, peak-protected 24-bit WAV."""
     output = _protected_output(project, output)
-    return _render(active_tracks(project.tracks), output, project.master_gain, cancel_event)
+    return _render_project_tracks(project, active_tracks(project.tracks), output,
+                                  project.master_gain, cancel_event, frame_range)
 
 
-def render_track(track, output, cancel_event=None):
-    """Render one track with its own gain and effects, ignoring mute and solo."""
-    return _render([track], output, 0, cancel_event)
+def render_track(track, output, cancel_event=None, *, project=None, frame_range=None,
+                 enhancements=True):
+    """Render a track, optionally applying its project's timeline and selection."""
+    if project is None:
+        if frame_range is not None:
+            raise ValueError("A project is required for selection rendering.")
+        return _render([track], output, 0, cancel_event, enhancements=enhancements)
+    output = _protected_output(project, output)
+    return _render_project_tracks(project, [track], output, 0, cancel_event, frame_range,
+                                  enhancements=enhancements)
+
+
+def build_waveforms(project, directory, cancel_event=None, *, previous=None):
+    """Prepare edited waveform data, reusing lanes with identical source and edits."""
+    frames = project.source_frames
+    result = {}
+    created = []
+    previous = previous or {}
+    try:
+        for track in project.timeline_tracks:
+            _check_cancelled(cancel_event)
+            stat = track.path.stat()
+            edits = tuple(edit for edit in project.timeline.active
+                          if edit.kind != "split" and edit.applies_to(track.name))
+            key = (track.path.resolve(), stat.st_size, stat.st_mtime_ns, frames, edits)
+            cached = previous.get(track.name)
+            if cached and cached.cache_key == key and cached.path.is_file():
+                result[track.name] = cached
+                continue
+            with tempfile.NamedTemporaryFile(dir=directory, suffix=".f32", delete=False) as temporary:
+                path = Path(temporary.name)
+            created.append(path)
+            materialize_audio(track.path, path, project.timeline, track.name, frames, cancel_event)
+            result[track.name] = replace(waveform_data(path, cancel_event), cache_key=key)
+    except Exception:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+    return frames, result
 
 
 def export_stems(project, parent, cancel_event=None):
@@ -348,7 +437,8 @@ def export_stems(project, parent, cancel_event=None):
         for index, track in enumerate(project.tracks, start=1):
             _check_cancelled(cancel_event)
             name = "".join(char for char in track.name if char.isalnum() or char in "-_")
-            render_track(track, folder / f"{index:02d}-{name or 'track'}.wav", cancel_event)
+            render_track(track, folder / f"{index:02d}-{name or 'track'}.wav", cancel_event,
+                         project=project)
     except Exception:
         shutil.rmtree(folder)
         raise

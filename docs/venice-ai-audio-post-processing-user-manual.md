@@ -1,14 +1,14 @@
 # Audio Post-Processing User Manual
 
-Audio Post-Processing is a local desktop mixing and enhancement app for
+Audio Post-Processing is a local desktop waveform editing, mixing and enhancement app for
 human-recorded demos and AI-generated WAV tracks. Prepare a cleaner recording,
 bring forward a vocalist, balance instruments, or make your own remix. The
 original WAV is copied into a portable project and retained along with the
 extracted source stems.
 
-![Audio Post-Processing mixer](../images/audio-post-processing/mixer.png)
+![Audio Post-Processing timeline](../images/audio-post-processing/timeline.png)
 
-*Example six-stem mixer with synthetic local audio and vocal enhancement settings.*
+*Example six-stem timeline with synthetic local audio and a silenced vocal passage.*
 
 ## Installation and launch
 
@@ -22,7 +22,7 @@ sudo apt install ffmpeg
 python venice-ai-audio-post-processing.py
 ```
 
-The application uses FFmpeg, FFprobe, NumPy, PySide6 and Demucs. The first
+The application uses FFmpeg, FFprobe, NumPy, PySide6, PyQtGraph and Demucs. The first
 extraction may need internet access to download model weights. Afterwards,
 cached models can run locally. No Venice or Suno API keys are required. A CPU
 can perform separation, although a compatible GPU can speed up the process.
@@ -34,8 +34,8 @@ can perform separation, although a compatible GPU can speed up the process.
    uniquely named folder and copies the selected WAV into it.
 3. Select **Play original** to audition the recording. Use the playback slider
    to seek, and adjust **Playback volume** for comfortable listening.
-4. The mixer initially contains a single Original track, which can be enhanced
-   and exported directly.
+4. The timeline and mixer initially contain a single Original track, which can
+   be edited, enhanced and exported directly.
 
 ## Extract instruments and vocals
 
@@ -56,9 +56,53 @@ Wait for processing to finish. **Cancel** stops the current operation.
 **Open raw audio folder** opens the folder containing the current stems, or
 the original audio folder before separation. Extracting again keeps the prior
 stem files in their own folder and carries forward mixer settings for track
-names that match.
+names that match. Shared timeline edits are retained, and stem-specific edits
+apply to matching stem names. Extraction always uses the original source WAV.
+
+## Edit the timeline
+
+Open **Timeline** to see the original and all extracted stems on a shared time
+axis. The waveform shows the combined stereo peak envelope of each lane with
+timeline edits applied. Colors distinguish the stems. Gain, EQ and other mixer
+effects are heard in rendered previews.
+
+- Click a waveform to seek. Click its track name to select the track. The
+  selected lane's name is highlighted, and its mute and solo controls are linked
+  to the mixer.
+- Drag horizontally to select a range. Drag the shaded region or its edges to
+  adjust it. Enter seconds in **Start (s)** and **End (s)** for precise selection.
+- Use the mouse wheel or **Zoom +** and **Zoom −** to zoom. Middle-drag to pan
+  across time. **Fit all** and **Fit selection** zoom to the corresponding range.
+- Choose **Mix**, **Selected track**, or **Original** as the selection playback
+  and export target. Select **Play selection** to audition the range. Enable
+  **Loop** to repeat the rendered range. **Export selection…** saves just that
+  audio to a WAV.
+
+Choose **Edit scope** before applying an operation. **All tracks** includes the
+source reference and all stems. **Selected track** applies an operation to the
+highlighted lane. After separation, the Original lane is a source reference;
+editing it independently affects only that reference. Use All tracks for edits
+that should also apply to stems extracted later.
+
+| Tool | Behavior |
+| --- | --- |
+| Split | Adds a segment boundary at the playhead. Double-click a segment to select the range between its boundaries. |
+| Silence | Sets the selected range to silence while keeping its duration and alignment. |
+| Ripple cut | Removes the selected range and closes the gap across all tracks. Available in All tracks scope. |
+| Trim | In All tracks scope, retains only the selected range. In Selected track scope, silences the audio outside the range while retaining synchronization. |
+| Fade in / Fade out | Applies a linear fade across the selected time range. |
+| Undo / Redo | Steps through the timeline's edit history. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes. |
+
+Waveforms update in the background after edits. **Refresh waveforms** retries
+waveform preparation if cancelled or unsuccessful. Edits are applied at 44.1 kHz
+sample boundaries and recorded as instructions, so the audio assets remain
+available for undo, redo and further processing.
 
 ## Mix and enhance
+
+Select the **Mixer** tab.
+
+![Audio Post-Processing mixer](../images/audio-post-processing/mixer.png)
 
 Each row in the **Mixer** has the following controls.
 
@@ -89,13 +133,17 @@ unprocessed recording. Gain and EQ are independent per track.
 
 ## Audition and export
 
-- **Play original** plays the copied source WAV.
+- **Play original** auditions the source reference at the current playhead.
+  Shared timeline edits and Original-specific edits are included when present.
 - **Render & play mix** renders and plays the current mixer settings. Use it
   again after changing controls. Original and mix playback use the previous
   playback position when switching.
-- **Preview selected track** renders the selected track's effects, including
+- **Preview selected track** renders the selected timeline or mixer track's effects, including
   its gain and balance. It is previewed separately from the rest of the mix.
-- **Play / Pause**, **Stop**, and the seek slider control playback.
+- **Play / Pause**, **Stop**, and the seek slider control playback and the shared
+  waveform playhead. Seeking outside a rendered selection clears that preview.
+  Select a full-audio playback button, or **Play / Pause** to render the mix from
+  the new playhead.
 - **Export mix WAV…** creates the full mix using mute, solo, and master gain.
 - **Export processed stems…** creates a uniquely named processed-stems folder
   in the chosen destination, containing each track with its own effects, gain,
@@ -107,9 +155,10 @@ avoid sample clipping. Each individual stem export is peak-protected separately.
 
 ## Save and reopen
 
-Select **Save project** to write mixer settings to `project.json`. Use
+Select **Save project** to write mixer settings and timeline edit history to `project.json`. Use
 **Open project…** to reopen that file. The original audio, stem files and
-settings are retained in the same portable folder.
+settings are retained in the same portable folder. Older projects open with an
+empty timeline history. Undo and redo history is saved across project sessions.
 
 Example project layout:
 
@@ -133,7 +182,7 @@ Demo-audio-<unique-id>/
 ```
 
 Keep the entire project folder together when moving it. The mixer settings
-are non-destructive, and the app protects raw project audio from project-level
+and timeline edits are non-destructive, and the app protects raw project audio from project-level
 exports. Store project recordings and generated media outside the repository.
 
 ## Troubleshooting

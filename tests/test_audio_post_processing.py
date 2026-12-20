@@ -1,6 +1,7 @@
 """Offline regression tests for the audio mixer and portable project workflow."""
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -15,8 +16,9 @@ import numpy as np
 
 from modules.audio_post_processing import (
     AudioProject, AudioTrack, SAMPLE_RATE, STEM_MODELS, TrackSettings, active_tracks,
-    create_project, export_stems, render_mix, render_track, separate_project,
+    build_waveforms, create_project, export_stems, render_mix, render_track, separate_project,
 )
+from modules.audio_timeline import AudioTimeline, TimelineEdit
 from modules.music_video import OperationCancelled
 
 
@@ -152,6 +154,143 @@ class AudioProcessingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "raw audio folder"):
             render_mix(self.project, self.project.source)
         self.assertEqual(self.project.source.read_bytes(), self.source.read_bytes())
+
+    def test_timeline_edits_apply_to_preview_mix_stems_and_waveforms(self):
+        """Silence one track, fade another, then ripple-cut and trim all lanes."""
+        quarter = SAMPLE_RATE // 4
+        source = self.project.source
+        second = source.parent / "bass.wav"
+        write_tone(second, 100, amplitude=0.1)
+        self.project.tracks = [AudioTrack("Vocals", source), AudioTrack("Bass", second)]
+        timeline = AudioTimeline()
+        for edit in (
+            TimelineEdit("silence", quarter, quarter * 2, "Vocals"),
+            TimelineEdit("fade_out", quarter * 3, SAMPLE_RATE, "Bass"),
+            TimelineEdit("split", quarter * 3, quarter * 3),
+            TimelineEdit("cut", 0, quarter),
+            TimelineEdit("trim", 0, quarter * 2),
+        ):
+            timeline = timeline.append(edit, SAMPLE_RATE)
+        self.project.timeline = timeline
+        self.assertEqual(timeline.length(SAMPLE_RATE), quarter * 2)
+        self.assertEqual(timeline.split_points("Vocals", SAMPLE_RATE), [])
+        vocals = read_audio(render_track(self.project.tracks[0], self.root / "vocals.wav",
+                                         project=self.project))
+        self.assertEqual(len(vocals), quarter * 2)
+        self.assertEqual(np.max(np.abs(vocals[:quarter])), 0)
+        self.assertGreater(np.max(np.abs(vocals[quarter:])), 0.1)
+        mix = read_audio(render_mix(self.project, self.root / "edited.wav"))
+        self.assertEqual(len(mix), quarter * 2)
+        self.assertGreater(np.max(np.abs(mix[:quarter])), 0.09)
+        selection = read_audio(render_mix(self.project, self.root / "range.wav",
+                                          frame_range=(quarter, quarter + 1000)))
+        np.testing.assert_allclose(selection, mix[quarter:quarter + 1000], atol=2e-7)
+        exported = export_stems(self.project, self.root)
+        np.testing.assert_allclose(read_audio(exported / "01-Vocals.wav"), vocals, atol=2e-7)
+        directory = self.root / "waveforms"
+        directory.mkdir()
+        _, waveforms = build_waveforms(self.project, directory)
+        self.assertEqual(waveforms["Vocals"].frames, quarter * 2)
+        _, values = waveforms["Vocals"].view(0, quarter - 256)
+        self.assertEqual(np.max(np.abs(values)), 0)
+        self.assertEqual(source.read_bytes(), self.source.read_bytes())
+
+    def test_timeline_history_round_trip_and_v1_migration(self):
+        """Old projects get an empty timeline and save undo and redo instructions."""
+        data = json.loads(self.project.project_file.read_text())
+        data["version"] = 1
+        data.pop("timeline")
+        self.project.project_file.write_text(json.dumps(data))
+        project = AudioProject.load(self.project.project_file)
+        self.assertEqual(project.timeline, AudioTimeline())
+        split = TimelineEdit("split", 1000, 1000, "Original")
+        cut = TimelineEdit("cut", 0, 500)
+        project.timeline = project.timeline.append(split, SAMPLE_RATE).append(cut, SAMPLE_RATE)
+        self.assertEqual(project.timeline.split_points("Original", SAMPLE_RATE), [500])
+        project.timeline = project.timeline.undo()
+        project.save()
+        reopened = AudioProject.load(project.project_file)
+        self.assertEqual(reopened.timeline, project.timeline)
+        self.assertEqual(reopened.timeline.redo().length(SAMPLE_RATE), SAMPLE_RATE - 500)
+        replacement = TimelineEdit("silence", 0, 100)
+        self.assertEqual(reopened.timeline.append(replacement, SAMPLE_RATE).edits, (split, replacement))
+        with self.assertRaises(ValueError):
+            reopened.timeline.append(TimelineEdit("cut", 0, SAMPLE_RATE), SAMPLE_RATE)
+        with self.assertRaises(ValueError):
+            TimelineEdit("cut", 0, 10, "Original")
+
+    def test_track_trim_and_fades_keep_shared_duration(self):
+        """Single-lane trim and fades change samples without shifting the timeline."""
+        track = self.project.tracks[0]
+        edits = (
+            TimelineEdit("trim", 1000, 2000, track.name),
+            TimelineEdit("fade_in", 1000, 1500, track.name),
+            TimelineEdit("fade_out", 1500, 2000, track.name),
+        )
+        for edit in edits:
+            self.project.timeline = self.project.timeline.append(edit, SAMPLE_RATE)
+        data = read_audio(render_track(track, self.root / "trim.wav", project=self.project))
+        self.assertEqual(len(data), SAMPLE_RATE)
+        self.assertEqual(np.max(np.abs(data[:1000])), 0)
+        self.assertEqual(np.max(np.abs(data[2000:])), 0)
+        self.assertEqual(np.max(np.abs(data[[1000, 1999]])), 0)
+        self.assertGreater(np.max(np.abs(data[1400:1600])), 0.12)
+
+    def test_selection_uses_full_render_peak_protection(self):
+        """Previewing a quiet part of a loud mix retains its full-mix level."""
+        track = self.project.tracks[0]
+        self.project.tracks[0] = replace(track, settings=TrackSettings(gain=18))
+        self.project.timeline = self.project.timeline.append(
+            TimelineEdit("fade_in", 0, SAMPLE_RATE), SAMPLE_RATE)
+        mix = read_audio(render_mix(self.project, self.root / "full.wav"))
+        selection = read_audio(render_mix(self.project, self.root / "selected.wav",
+                                          frame_range=(0, 1000)))
+        self.assertAlmostEqual(float(np.max(np.abs(mix))), 0.95, places=4)
+        np.testing.assert_allclose(selection, mix[:1000], atol=2e-7)
+
+    def test_waveform_controls_share_selection_and_zoom(self):
+        """A change from a stem lane updates the original, selection and edit controls."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from modules.audio_timeline_gui import AudioTimelineWidget
+
+        self.__class__.qt_app = QApplication.instance() or QApplication([])
+        track_path = self.project.source.parent / "bass.wav"
+        write_tone(track_path, 100)
+        self.project.tracks = [AudioTrack("Bass", track_path)]
+        directory = self.root / "waveforms"
+        directory.mkdir()
+        frames, data = build_waveforms(self.project, directory)
+        widget = AudioTimelineWidget()
+        self.addCleanup(widget.close)
+        widget.resize(1200, 450)
+        widget.show()
+        widget.set_waveforms(self.project, frames, data)
+        self.qt_app.processEvents()
+        bass = widget._lanes["Bass"]
+        original = widget._lanes["Original"]
+        bass["view"].setXRange(0.25, 0.75, padding=0)
+        self.qt_app.processEvents()
+        np.testing.assert_allclose(original["view"].viewRange()[0],
+                                   bass["view"].viewRange()[0], atol=0.002)
+        widget.set_selection((1000, 2000))
+        bass["region"].setRegion((0.2, 0.4))
+        self.assertEqual(widget.selection, (8820, 17640))
+        np.testing.assert_allclose(original["region"].getRegion(), (0.2, 0.4))
+        widget.set_cursor(10000)
+        self.assertAlmostEqual(original["playhead"].value(), 10000 / SAMPLE_RATE)
+        self.assertAlmostEqual(bass["playhead"].value(), 10000 / SAMPLE_RATE)
+        edits = []
+        widget.editRequested.connect(edits.append)
+        widget.scope.setCurrentIndex(0)
+        self.assertFalse(widget.edit_buttons["cut"].isEnabled())
+        widget.edit_buttons["silence"].click()
+        self.assertEqual(edits, ["silence"])
+        self.project.timeline = self.project.timeline.append(
+            TimelineEdit("silence", 8820, 17640, "Bass"), frames)
+        _, refreshed = build_waveforms(self.project, directory, previous=data)
+        self.assertIs(refreshed["Original"], data["Original"])
+        self.assertNotEqual(refreshed["Bass"].path, data["Bass"].path)
 
 
 if __name__ == "__main__":

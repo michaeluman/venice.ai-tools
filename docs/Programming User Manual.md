@@ -88,7 +88,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
-| Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
+| Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_timeline`, `audio_timeline_gui`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
 | Text to Speech | [venice-ai-tts.py](../venice-ai-tts.py) | `tts` and `html_text_extractor`. |
 | Model Listing Helper | [list-models.py](../list-models.py) | Queries Venice models and prints metadata matching Wan 2.7. |
@@ -1505,24 +1505,60 @@ the peak before conversion to a 24-bit WAV.
 - `AudioTrack(name, path, settings=TrackSettings())` describes an immutable
   source track, with a `Path` pointing to the WAV. Use
   `dataclasses.replace(track, settings=...)` to update controls.
-- `AudioProject(root, source, tracks, model="htdemucs", master_gain=0)` contains
-  the project folder, original WAV, current tracks and master gain (−60 to
+- `AudioProject(root, source, tracks, model="htdemucs", master_gain=0, timeline=AudioTimeline())` contains
+  the project folder, original WAV, current tracks, timeline history and master gain (−60 to
   +24 dB). Its `project_file` property returns `root / "project.json"`.
-  `save()` atomically writes version 1 JSON with relative paths and mixer
-  settings. `AudioProject.load(project_file)` returns a reopened project and
-  requires its referenced audio files to exist within the project directory.
+  `source_frames` returns the original duration in 44.1 kHz frames.
+  `timeline_tracks` includes the original reference and current mixer lanes.
+  `save()` atomically writes version 2 JSON with relative paths, mixer
+  settings and timeline history. `AudioProject.load(project_file)` accepts
+  version 1 (empty timeline) and version 2. Referenced audio files must exist
+  within the project directory.
+
+### Non-destructive timeline
+
+[modules/audio_timeline.py](../modules/audio_timeline.py) defines the edit model
+and disk-backed waveform preparation. All time ranges are integer frames at
+`SAMPLE_RATE` and use an inclusive start and exclusive end. A
+`TimelineEdit(kind, start, end, track=None)` is an immutable operation with
+optional track-name scope. The supported kinds are `silence`, `split` (equal
+start and end), `cut` (all tracks only), `trim`, `fade_in` and `fade_out`.
+Global cut and trim change the shared timeline duration. Scoped trim silences
+the samples outside the selection.
+
+`AudioTimeline(edits=(), cursor=0)` stores the immutable operation sequence
+and the applied-operation count. `active` returns the applied prefix.
+`append(edit, source_frames)` validates the operation, returns a new history
+and discards superseded redo entries. `undo()` and `redo()` return histories
+with adjusted cursors. `length(source_frames)` returns the edited duration,
+`validate(source_frames)` validates the complete history, and
+`split_points(name, source_frames)` returns current split and cut boundaries
+for a track. `changes_audio(name)` reports whether an active edit affects
+that lane's samples. The project JSON stores the history and cursor under
+`timeline`.
+
+`source_frame_count(path)` probes source duration.
+`materialize_audio(source, output, timeline, name, source_frames,
+cancel_event=None, filters=None)` decodes stereo floating-point PCM,
+applies optional FFmpeg filters before edits, and writes the edited PCM in
+the scratch file at `output`. `waveform_data(path, cancel_event=None,
+block_size=256)` produces a `WaveformData` object with a file-backed stereo
+PCM source, frame count and peak envelope. Its `view(start, end, target=1500)`
+returns NumPy arrays of seconds and peak amplitudes for the requested frame
+range, sampling the PCM at fine zoom levels.
 
 ### Processing functions
 
 | Function | Result and behavior |
 | --- | --- |
 | `create_project(source, parent, cancel_event=None)` | Validates the WAV via FFprobe, copies it into a uniquely named project under an existing parent, saves the JSON, and returns an `AudioProject` containing one Original track. |
-| `separate_project(project, model, cancel_event=None)` | Invokes local Demucs with float32 WAV output and returns a new saved project describing the complete stem set. Retains settings for matching names. Earlier stem sets remain in their own folders. |
+| `separate_project(project, model, cancel_event=None)` | Invokes local Demucs with float32 WAV output and returns a new saved project describing the complete stem set. Retains mixer settings and timeline history. Earlier stem sets remain in their own folders. |
 | `active_tracks(tracks)` | Returns the tracks included in a mix. Solo restricts the mix to soloed tracks; mute takes precedence. |
 | `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, EQ, compression, gain and balance. |
-| `render_mix(project, output, cancel_event=None)` | Renders audible tracks and master gain to a peak-protected stereo 24-bit WAV at 44.1 kHz. Returns the output `Path`. Requires at least one audible track. |
-| `render_track(track, output, cancel_event=None)` | Renders the individual track with its own effects and gain, irrespective of mute or solo. Returns the output `Path`. |
+| `render_mix(project, output, cancel_event=None, *, frame_range=None)` | Renders audible edited tracks and master gain to a peak-protected stereo 24-bit WAV at 44.1 kHz. An optional frame range limits the output to a selection. Returns the output `Path`. Requires at least one audible track. |
+| `render_track(track, output, cancel_event=None, *, project=None, frame_range=None, enhancements=True)` | Renders the individual track irrespective of mute or solo. Pass the project to include its timeline, and optionally a frame range to export a selection. Set enhancements to False for the source reference. Returns the output `Path`. |
 | `export_stems(project, parent, cancel_event=None)` | Creates a uniquely named folder under an existing parent and exports every track separately; returns the folder `Path`. |
+| `build_waveforms(project, directory, cancel_event=None, *, previous=None)` | Returns the original frame count and a mapping of lane names to waveform data for the edited timeline. The caller owns the scratch directory and may supply previous data to reuse unchanged lanes. |
 
 The project-level export functions reject destinations inside the raw audio
 folder. A render writes intermediates in a temporary directory and publishes
@@ -1547,6 +1583,11 @@ project.tracks[0] = replace(vocals, settings=TrackSettings(
     gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True
 ))
 project.master_gain = -2
+from modules.audio_timeline import TimelineEdit, SAMPLE_RATE
+
+project.timeline = project.timeline.append(
+    TimelineEdit("silence", 0, SAMPLE_RATE, "Vocals"), project.source_frames
+)
 project.save()
 render_mix(project, project.root / "remix.wav")
 export_stems(project, project.root)
@@ -1558,8 +1599,16 @@ export_stems(project, project.root)
 defines `AudioWorker(operation, parent=None)`, a QThread whose operation
 receives a cancel event. `succeeded(object)` returns the operation result and
 `failed(str)` reports errors; `cancel()` sets the event. The
-`AudioPostProcessingWindow()` coordinates project import, mixer controls,
-workers and QMediaPlayer for local audio previews. Its `closeEvent(event)`
+`AudioPostProcessingWindow()` coordinates project import, waveform workers,
+mixer controls, timeline edits and QMediaPlayer for local audio previews.
+`AudioTimelineWidget(parent=None)` in
+[modules/audio_timeline_gui.py](../modules/audio_timeline_gui.py) uses PyQtGraph
+for synchronized zoom, playhead and selection overlays. Its
+`set_waveforms(project, source_frames, data, visible_range=None)` displays
+the prepared lanes, while `set_cursor(frame)` and `set_selection(selection)`
+update the timeline. Signals report seeks, track selection and mute/solo,
+editing commands, undo/redo, and selection playback/export. The window's
+`closeEvent(event)`
 requests cancellation for a pending job and checks for unsaved project edits.
 `main()` starts the desktop application.
 

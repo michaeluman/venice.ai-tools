@@ -25,7 +25,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
 | Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
-| Audio Post-Processing | `venice-ai-audio-post-processing.py` | Enhance recorded or AI-generated WAVs, isolate stems, remix individual tracks and export a new WAV. |
+| Audio Post-Processing | `venice-ai-audio-post-processing.py` | Enhance recorded or AI-generated WAVs, isolate stems, edit synchronized waveforms, remix tracks and export audio. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
 | Model Listing Helper | `list-models.py` | Print model metadata matching Wan 2.7 from the Venice models endpoint. |
@@ -388,7 +388,7 @@ Select a saved take to play it in the GUI or open the project folder.
 ## Audio Post-Processing
 
 <p align="center">
-  <img src="images/audio-post-processing/mixer.png" alt="Audio Post-Processing mixer with six separated tracks and vocal enhancement controls" width="85%">
+  <img src="images/audio-post-processing/timeline.png" alt="Audio Post-Processing timeline with synchronized original and stem waveforms and a silenced vocal selection" width="85%">
 </p>
 
 Start the application:
@@ -399,11 +399,13 @@ python venice-ai-audio-post-processing.py
 
 1. Select **New from WAV…**, choose a live recorded demo or AI-generated WAV, and select a destination parent folder for a portable audio project.
 2. Play the original or edit the full mix. Select a four- or six-stem Demucs model and **Extract stems** to separate vocals and instruments.
-3. Adjust the mixer gain, balance, mute and solo for each track. Select a track to apply noise reduction, bass/presence/treble EQ, high- and low-pass frequency filters, and compression.
-4. Select **Render & play mix** to audition your changes, or play the original at the corresponding playback position.
-5. Use **Save project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio.
+3. In **Timeline**, click to seek or drag to select a time range on the synchronized original and stem waveforms. Choose the playback target and **Play selection**, with optional looping.
+4. Select an edit scope and use **Split**, **Silence**, **Ripple cut**, **Trim**, or fades. Undo and redo timeline edits, and export just the selected audio if desired.
+5. In **Mixer**, adjust gain, balance, mute and solo for each track, and apply noise reduction, bass/presence/treble EQ, frequency filters, and compression.
+6. Select **Render & play mix** to audition your changes, or play the original reference at the corresponding playback position.
+7. Use **Save project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio.
 
-All audio processing is local. A first separation may download model weights. The six-stem model adds guitar and piano to vocals, drums, bass and other; instruments outside those categories remain grouped in Other, and separation quality varies with the recording. Outputs are stereo 44.1 kHz, 24-bit WAV with peak protection. See the [Audio Post-Processing user manual](docs/venice-ai-audio-post-processing-user-manual.md) for control details, project storage and troubleshooting.
+All audio processing is local. The shared requirements include PyQtGraph for the timeline. A first separation may download model weights. The six-stem model adds guitar and piano to vocals, drums, bass and other, and separation quality varies with the recording. Timeline edits are non-destructive and saved with their undo and redo history. Outputs are stereo 44.1 kHz, 24-bit WAV with peak protection. See the [Audio Post-Processing user manual](docs/venice-ai-audio-post-processing-user-manual.md) for control details, project storage and troubleshooting.
 
 ## Classic one-minute video generator
 

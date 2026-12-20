@@ -56,23 +56,28 @@ downloads together. Screenshot from the application's offline demonstration.*
 
 ## Enhance a recorded or generated performance
 
-The **Audio Post-Processing** app brings local stem separation, mixing and
-audio enhancement into a portable project. Import a human-recorded demo or a
+The **Audio Post-Processing** app brings local stem separation, waveform
+editing, mixing and audio enhancement into a portable project. Import a human-recorded demo or a
 WAV exported by a music generator. Work with the complete recording or split
 it into four or six Demucs stems, including vocals, drums, bass and other
 instruments, with guitar and piano available in the six-stem model.
+
+The timeline displays the original recording and stems on a common time axis.
+Audition and loop selected sections, silence unwanted content on an individual
+stem, split segments, apply fades, or cut and trim time across all tracks.
+Edits and undo/redo history are retained in the project.
 
 Each track has independent gain, balance, mute and solo, noise reduction,
 three-band EQ, frequency cutoffs and compression. Preview the selected track,
 compare a rendered mix against the original, and export a peak-protected WAV
 or individual enhanced stems for further production. The application keeps the
-original and extracted audio in the project, with mixer settings stored
-separately. Processing requires FFmpeg and the shared Python environment, and
+original and extracted audio in the project, with edit history and mixer
+settings stored separately. Processing requires FFmpeg and the shared Python environment, and
 Demucs may download weights at first use.
 
-![Audio Post-Processing mixer with vocal enhancement controls and separated stems](../images/audio-post-processing/mixer.png)
+![Audio Post-Processing timeline with synchronized source and stem waveforms](../images/audio-post-processing/timeline.png)
 
-*The mixer supports both recorded demos and AI-generated soundtracks.*
+*A selected vocal passage is silenced while the other stems retain their timing.*
 
 ## Two ways to bring music to the screen
 
