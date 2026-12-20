@@ -11,11 +11,9 @@ import re
 import shutil
 import subprocess
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-
-from PySide6.QtCore import QLockFile
 
 from modules.music_video import ProjectPaths, resolve_project_path, run_cancellable, stored_project_path
 
@@ -28,37 +26,19 @@ SCENE_DURATION_TOLERANCE_SECONDS = 1.0
 
 @dataclass
 class Character:
-    """A reusable identity with a primary front reference and optional turnaround views."""
+    """A reusable character identity and optional visual reference."""
 
     name: str
     description: str = ""
     image_path: str = ""
-    generation_prompt: str = ""
-    side_image_path: str = ""
-    back_image_path: str = ""
-    scope: str = field(default="global", compare=False, repr=False)
 
     @classmethod
     def from_dict(cls, value):
-        """Restore a character, including older single-reference records."""
-        return cls(**{
-            key: str(value.get(key, "")).strip()
-            for key in ("name", "description", "image_path", "generation_prompt",
-                        "side_image_path", "back_image_path")
-        })
-
-    @property
-    def selection_key(self):
-        """Return the persisted scene-selection name, qualifying project-local names."""
-        return f"project:{self.name}" if self.scope == "project" else self.name
-
-    @property
-    def display_name(self):
-        """Return a label that distinguishes private characters from shared characters."""
-        return f"{self.name} (Project)" if self.scope == "project" else self.name
-
-
-CHARACTER_IMAGE_FIELDS = ("image_path", "side_image_path", "back_image_path")
+        return cls(
+            name=str(value.get("name", "")).strip(),
+            description=str(value.get("description", "")).strip(),
+            image_path=str(value.get("image_path", "")).strip(),
+        )
 
 
 @dataclass
@@ -82,10 +62,11 @@ class Scene:
         )
 
 
-def _read_character_library(path):
-    """Return the original JSON and resolved records without migrating files."""
+def load_characters(path=CHARACTERS_PATH):
+    """Load character images from the library and import available legacy references."""
+    path = Path(path).expanduser().resolve()
     if not path.exists():
-        return None, [], []
+        return []
     try:
         contents = path.read_text(encoding="utf-8")
         data = json.loads(contents)
@@ -94,65 +75,37 @@ def _read_character_library(path):
     if not isinstance(data, list):
         raise ValueError(f"Character library must contain a JSON array:\n{path}")
     records = [item for item in data if isinstance(item, dict)]
-    return contents, records, [_character_from_record(item, path.parent) for item in records]
-
-
-def load_characters(path=CHARACTERS_PATH):
-    """Load any character library and import available legacy references."""
-    path = Path(path).expanduser().resolve()
-    contents, records, characters = _read_character_library(path)
+    characters = [_character_from_record(item, path.parent) for item in records]
     images = (path.parent / "images").resolve()
-    for character, record in zip(characters, records):
-        for key in CHARACTER_IMAGE_FIELDS:
-            value = getattr(character, key)
-            if value and Path(value).is_file() and (
-                not Path(value).is_relative_to(images)
-                or Path(str(record.get(key, ""))).is_absolute()
-            ):
-                return save_characters(characters, path, expected_contents=contents)
+    if any(
+        character.image_path and Path(character.image_path).is_file()
+        and (
+            not Path(character.image_path).is_relative_to(images)
+            or Path(str(record.get("image_path", ""))).is_absolute()
+        )
+        for character, record in zip(characters, records)
+    ):
+        return save_characters(characters, path, expected_contents=contents)
     return characters
 
 
-def _library_lock(path):
-    """Acquire a cross-process lock for a short character-library transaction."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = QLockFile(str(path.parent / f".{path.name}.lock"))
-    if not lock.tryLock(5000):
-        raise RuntimeError(f"Character library is busy. Try again shortly:\n{path}")
-    return lock
-
-
 def save_characters(characters, path=CHARACTERS_PATH, *, expected_contents=None):
-    """Import images and atomically save the library, checking migration's prior contents."""
+    """Import images and atomically save the library, checking its prior contents during migration."""
     path = Path(path).expanduser().resolve()
-    lock = _library_lock(path)
-    try:
-        if expected_contents is None or (path.exists() and path.read_text(encoding="utf-8") == expected_contents):
-            return _save_character_records(characters, path)
-    finally:
-        lock.unlock()
-    return load_characters(path)
-
-
-def _save_character_records(characters, path):
-    """Publish the library while its caller holds the write lock."""
     images = (path.parent / "images").resolve()
     images.mkdir(parents=True, exist_ok=True)
     records = []
     for character in characters:
         record = asdict(character)
-        record.pop("scope")
-        for key in CHARACTER_IMAGE_FIELDS:
-            if not record[key]:
-                continue
-            source = Path(record[key]).expanduser().resolve()
+        if character.image_path:
+            source = Path(character.image_path).expanduser().resolve()
             if source.is_file() and not source.is_relative_to(images):
                 source = _install_project_asset(source, images, reuse=True)
             if source.is_relative_to(images):
-                record[key] = (Path("images") / source.relative_to(images)).as_posix()
+                record["image_path"] = (Path("images") / source.relative_to(images)).as_posix()
             else:
                 # Keep missing legacy references so they can be repaired in the editor.
-                record[key] = str(source)
+                record["image_path"] = str(source)
         records.append(record)
 
     with NamedTemporaryFile(dir=path.parent, prefix=".characters-", delete=False) as temporary:
@@ -160,78 +113,22 @@ def _save_character_records(characters, path):
         try:
             temporary.write(json.dumps(records, indent=2).encode("utf-8"))
             temporary.close()
+            if expected_contents is not None and path.read_text(encoding="utf-8") != expected_contents:
+                return load_characters(path)
             temporary_path.replace(path)
         finally:
             temporary_path.unlink(missing_ok=True)
     return [_character_from_record(record, path.parent) for record in records]
 
 
-def update_character(original, updated, path=CHARACTERS_PATH):
-    """Create, replace or delete one character without overwriting unrelated edits.
-
-    Pass None for original when creating, or None for updated when deleting.
-    An existing character must still match the caller's original snapshot.
-    Return the saved character with resolved paths, or None after deletion.
-    """
-    path = Path(path).expanduser().resolve()
-    lock = _library_lock(path)
-    try:
-        _, _, characters = _read_character_library(path)
-        index = len(characters)
-        if original is not None:
-            index = next((i for i, item in enumerate(characters) if item.name == original.name), -1)
-            if index < 0 or characters[index] != original:
-                raise RuntimeError("This character changed in another editor. Reload the library and try again.")
-        if updated is None:
-            if original is None:
-                raise ValueError("Choose a character to delete.")
-            characters.pop(index)
-        else:
-            if not updated.name.strip():
-                raise ValueError("Enter a character name.")
-            if any(i != index and item.name.casefold() == updated.name.casefold()
-                   for i, item in enumerate(characters)):
-                raise ValueError("A character with that name already exists in this library.")
-            if original is None:
-                characters.append(updated)
-            else:
-                characters[index] = updated
-        saved = _save_character_records(characters, path)
-        return replace(saved[index], scope=updated.scope) if updated is not None else None
-    finally:
-        lock.unlock()
-
-
-def load_project_characters(paths, global_characters=None):
-    """Return shared characters and the current project's separately selectable characters."""
-    shared = load_characters() if global_characters is None else list(global_characters)
-    local = [replace(character, scope="project") for character in load_characters(paths.character_library)]
-    combined = [*shared, *local]
-    if len({character.selection_key for character in combined}) != len(combined):
-        raise ValueError("Character selection names conflict. Rename the conflicting character in its library.")
-    return combined
-
-
-def project_document_root(project_file, data):
-    """Resolve the media root recorded in a saved video project document."""
-    project_file = Path(project_file)
-    value = str(data.get("output_directory", "")).strip()
-    root = Path(value).expanduser() if value else project_file.parent
-    if not root.is_absolute():
-        root = project_file.parent / root
-    return root.resolve()
-
-
 def _character_from_record(record, directory):
-    """Resolve library-relative image paths for use by all the applications."""
+    """Resolve a stored library-relative image path for use by all the applications."""
     character = Character.from_dict(record)
-    for key in CHARACTER_IMAGE_FIELDS:
-        value = getattr(character, key)
-        if value:
-            image = Path(value).expanduser()
-            if not image.is_absolute() and image.parts[:1] == ("images",):
-                image = directory / image
-            setattr(character, key, str(image.resolve()))
+    if character.image_path:
+        image = Path(character.image_path).expanduser()
+        if not image.is_absolute() and image.parts[:1] == ("images",):
+            image = directory / image
+        character.image_path = str(image.resolve())
     return character
 
 
@@ -477,7 +374,7 @@ def misplaced_project_assets(paths, project_file):
         directory = Path(folder)
         subdirs[:] = sorted(name for name in subdirs if not name.startswith(".")
                             and not (directory / name).is_symlink()
-                            and directory / name not in (paths.temporary, paths.characters))
+                            and directory / name != paths.temporary)
         if directory != paths.root and any(_is_project_document(directory / name)
                                            for name in filenames if name.lower().endswith(".json")):
             # A nested project owns its own resources.
@@ -535,8 +432,7 @@ def organize_project_document(paths, project_file, data, destinations):
         _create_project_directories(paths, created_dirs)
         candidates = misplaced_project_assets(paths, project_file)
         for source, directory in destinations.items():
-            if (source not in candidates or directory not in paths.resource_directories
-                    or directory in (paths.characters, paths.character_images)):
+            if source not in candidates or directory not in paths.resource_directories:
                 raise ValueError(f"The selected resource or destination is unavailable:\n{source}")
             if source.parent == directory:
                 continue
@@ -692,7 +588,7 @@ def create_project_document(paths, project_file, data, *, organize_assets=False)
 
 def build_scene_prompt(overall_style, scene, characters, model_id, *, include_reference_images=True):
     """Compose one scene prompt, using image tags when references are supplied."""
-    character_map = {character.selection_key: character for character in characters}
+    character_map = {character.name: character for character in characters}
     selected = [
         character_map[name]
         for name in scene.character_names

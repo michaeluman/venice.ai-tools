@@ -114,8 +114,6 @@ audio/song.mp3
 audio/song-vocals.wav
 images/starting-image.png
 images/title.png
-characters/characters.json       # when local characters are saved
-characters/images/
 video/scenes/tides-of-hate-scene-1.mp4
 video/scenes/tides-of-hate-scene-2.mp4
 video/scenes/image-to-video/
@@ -245,7 +243,7 @@ frame the application supplies.
 
 ## 6. Use the character library
 
-The global character library is shared across projects and application runs. On Linux
+The character library is shared across projects and application runs. On Linux
 it is stored at:
 
 ```text
@@ -255,18 +253,10 @@ it is stored at:
 ```
 
 The library's `images/` directory is dedicated to character reference images.
-Each project also has its own library at `characters/characters.json`, with
-reference images in `characters/images/`. Project-local characters are available
-only in that project and appear with a `(Project)` suffix in character selections.
-Global and private characters may have the same name and can be selected separately.
 
-Select **Character Editor…** to create three-view character designs and refine
-individual images. See the [Character Editor user manual](venice-ai-character-editor-user-manual.md).
-When you return, choose **Reload** to load its saved changes. You can also use
-the built-in **New** dialog and provide:
+Select **New** and provide:
 
-- **Library** chooses Global or Project storage.
-- **Name** must be unique within the selected library without regard to letter case.
+- **Name**: required and unique without regard to letter case.
 - **Description**: appearance, age, wardrobe, distinguishing features, and
   other identity details that should remain stable.
 - **Reference image**: an optional PNG, JPEG, or WebP file.
@@ -282,8 +272,6 @@ tags such as `<Image 1>` or `@Image1` are generated automatically. A model's
 reference-image limit applies separately to each scene. Generation is blocked
 if a scene exceeds that limit or a selected reference file is missing.
 
-The front or original reference is used as the primary image. The standalone
-Character Editor preserves additional side and back views for editing.
 Reference images work best when each file clearly shows one character, matches
 the description, and uses a readable pose and lighting. The application copies
 character reference images into the library's `images/` directory and stores
@@ -377,10 +365,10 @@ processing paths, title-card settings, and subtitle font/size. Version-2
 resource paths inside the project are saved relative to the project root.
 Existing version-1 JSON files continue to load and are upgraded when next saved.
 
-Select **File → Open Project…** to restore those fields. Loaded scenes resolve
-character selections against the global library and the project-local library
-in `characters/`. Move the whole project directory to retain its local characters.
-Keep the global library available as well for scenes that use global characters.
+Select **File → Open Project…** to restore those fields. Character definitions are not
+embedded in the project; loaded scenes resolve character names against the
+separate shared character library. Keep that library and all referenced image
+and audio files available if you move a project to another machine.
 
 If the project has missing resource folders or recognized files outside their
 expected folders, the **Organize Project Files** dialog opens. Review the
@@ -389,8 +377,7 @@ in `audio/`, images in `images/`, scene clips in `video/scenes/`, other videos i
 `video/output/`, and lyrics, subtitles, text, and JSON sidecars in `metadata/`.
 The organizer creates missing folders, preserves existing filenames with numeric
 suffixes when necessary, and updates the active project document's asset paths.
-It skips temporary files, hidden files, symbolic links, nested projects, and the
-project-local character library.
+It skips temporary files, hidden files, symbolic links, and nested projects.
 Choose **Skip** to open without organizing, or use **File → Organize Project Files…**
 at any time while editing. The `tmp/` folder is reserved for disposable render files.
 

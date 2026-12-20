@@ -130,7 +130,7 @@ class MusicProject:
 
     @classmethod
     def create(cls, parent, name):
-        """Create a new music project and its audio, metadata and character directories."""
+        """Create a new music project and its audio/metadata directories."""
         parent = Path(parent).expanduser().resolve(strict=True)
         if not parent.is_dir():
             raise NotADirectoryError(parent)
@@ -145,7 +145,6 @@ class MusicProject:
                              "output_directory": ".", "draft": deepcopy(DEFAULT_DRAFT), "generations": []})
         project.paths.audio.mkdir(parents=True, exist_ok=True)
         project.paths.metadata.mkdir(parents=True, exist_ok=True)
-        project.paths.character_images.mkdir(parents=True, exist_ok=True)
         with file.open("x", encoding="utf-8") as output:
             json.dump(project.data, output, indent=2)
             output.write("\n")
@@ -164,7 +163,6 @@ class MusicProject:
         project = cls(file, data)
         project.paths.audio.mkdir(parents=True, exist_ok=True)
         project.paths.metadata.mkdir(parents=True, exist_ok=True)
-        project.paths.character_images.mkdir(parents=True, exist_ok=True)
         if project._export_lyrics():
             save_project(project.file, project.data)
         return project

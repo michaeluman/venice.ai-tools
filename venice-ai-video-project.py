@@ -95,7 +95,6 @@ from modules.video_project import (
     build_scene_prompt,
     create_project_document,
     load_characters,
-    load_project_characters,
     misplaced_project_assets,
     mux_project_audio,
     organize_project_document,
@@ -104,9 +103,8 @@ from modules.video_project import (
     probe_video_dimensions,
     probe_video_duration,
     project_slug,
-    project_document_root,
     remap_project_assets,
-    update_character,
+    save_characters,
     save_project,
     scene_clip_path,
     scene_duration_matches,
@@ -124,6 +122,14 @@ def load_video_module():
     spec.loader.exec_module(module)
     return module
 
+
+def project_document_root(project_file, data):
+    """Resolve the media root recorded in a saved project document."""
+    value = str(data.get("output_directory", "")).strip()
+    root = Path(value).expanduser() if value else project_file.parent
+    if not root.is_absolute():
+        root = project_file.parent / root
+    return root.resolve()
 
 
 video = load_video_module()
@@ -216,7 +222,7 @@ def opening_image_request(paths, slug, scene, characters, overall_style, aspect_
     character_details = "\n".join(
         f"{character.name}: {character.description}"
         for character in characters
-        if character.selection_key in scene.character_names and character.description
+        if character.name in scene.character_names and character.description
     )
     prompt = "\n\n".join(part for part in (
         "Create a single still showing the opening moment before this scene's action. "
@@ -815,8 +821,8 @@ class ProjectGenerationWorker(ProjectMediaWorker):
             return
 
         selected_names = {name for scene in scenes for name in scene.character_names}
-        selected = [character for character in self.characters if character.selection_key in selected_names]
-        images = {character.selection_key: character.image_path for character in selected if character.image_path}
+        selected = [character for character in self.characters if character.name in selected_names]
+        images = {character.name: character.image_path for character in selected if character.image_path}
         for path in images.values():
             if not Path(path).is_file():
                 raise FileNotFoundError(f"A character reference image is missing:\n{path}")
@@ -876,7 +882,7 @@ class ProjectGenerationWorker(ProjectMediaWorker):
             self.project_paths.clean_temporary()
             self.project_paths.create()
             self.verify_dependencies()
-            character_map = {character.selection_key: character for character in self.characters}
+            character_map = {character.name: character for character in self.characters}
             prompts = {
                 scene.number: project_scene_prompt(
                     self.overall_style, scene, self.characters, self.video_model, self.model_kind_value
@@ -1175,17 +1181,9 @@ class MusicPreparationWorker(QObject):
 class CharacterDialog(QDialog):
     """Edit one reusable character."""
 
-    def __init__(self, parent=None, character=None, project_available=False):
+    def __init__(self, parent=None, character=None):
         super().__init__(parent)
-        self.original = character
         self.setWindowTitle("Character")
-        self.scope_combo = QComboBox()
-        self.scope_combo.addItem("Global", "global")
-        if project_available or (character and character.scope == "project"):
-            self.scope_combo.addItem("Project", "project")
-        if character:
-            self.scope_combo.setCurrentIndex(self.scope_combo.findData(character.scope))
-            self.scope_combo.setEnabled(False)
         self.name_edit = QLineEdit(character.name if character else "")
         self.description_edit = QTextEdit(character.description if character else "")
         self.description_edit.setMinimumHeight(130)
@@ -1196,7 +1194,6 @@ class CharacterDialog(QDialog):
         image_row.addWidget(self.image_edit, 1)
         image_row.addWidget(browse)
         form = QFormLayout()
-        form.addRow("Library", self.scope_combo)
         form.addRow("Name", self.name_edit)
         form.addRow("Description", self.description_edit)
         form.addRow("Reference image", image_row)
@@ -1208,7 +1205,6 @@ class CharacterDialog(QDialog):
         layout.addWidget(buttons)
 
     def choose_image(self):
-        """Choose a local primary character reference image."""
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose Character Image", self.image_edit.text(), "Images (*.png *.jpg *.jpeg *.webp)"
         )
@@ -1216,7 +1212,6 @@ class CharacterDialog(QDialog):
             self.image_edit.setText(path)
 
     def validate_and_accept(self):
-        """Validate the character name and selected primary reference before saving."""
         if not self.name_edit.text().strip():
             QMessageBox.warning(self, "Missing name", "Enter a character name.")
             return
@@ -1227,10 +1222,7 @@ class CharacterDialog(QDialog):
         self.accept()
 
     def character(self):
-        """Return revised details while preserving generation prompt and additional views."""
-        return replace(
-            self.original or Character(""),
-            scope=self.scope_combo.currentData(),
+        return Character(
             name=self.name_edit.text().strip(),
             description=self.description_edit.toPlainText().strip(),
             image_path=self.image_edit.text().strip(),
@@ -1399,20 +1391,10 @@ class ProjectWindow(QMainWindow):
         edit_character.clicked.connect(self.edit_character)
         delete_character = QPushButton("Delete")
         delete_character.clicked.connect(self.delete_character)
-        self.character_buttons = QVBoxLayout()
-        basic_character_buttons = QHBoxLayout()
-        basic_character_buttons.addWidget(new_character)
-        basic_character_buttons.addWidget(edit_character)
-        basic_character_buttons.addWidget(delete_character)
-        self.character_buttons.addLayout(basic_character_buttons)
-        editor_buttons = QHBoxLayout()
-        reload_characters = QPushButton("Reload")
-        reload_characters.clicked.connect(self.reload_characters)
-        editor_buttons.addWidget(reload_characters)
-        character_editor = QPushButton("Character Editor…")
-        character_editor.clicked.connect(self.open_character_editor)
-        editor_buttons.addWidget(character_editor)
-        self.character_buttons.addLayout(editor_buttons)
+        self.character_buttons = QHBoxLayout()
+        self.character_buttons.addWidget(new_character)
+        self.character_buttons.addWidget(edit_character)
+        self.character_buttons.addWidget(delete_character)
 
         self.log = QTextBrowser()
         self.progress = QProgressBar()
@@ -1554,7 +1536,7 @@ class ProjectWindow(QMainWindow):
 
         character_widget = QWidget()
         character_layout = QVBoxLayout(character_widget)
-        character_layout.addWidget(QLabel("Character libraries (global / project)"))
+        character_layout.addWidget(QLabel(f"Character library — {CHARACTERS_PATH}"))
         character_layout.addWidget(self.character_list, 1)
         character_layout.addLayout(self.character_buttons)
 
@@ -2453,7 +2435,7 @@ class ProjectWindow(QMainWindow):
         duration = self.duration_combo.currentData() or scene.duration_seconds
         prompt = self.scene_prompt_edit.toPlainText().strip()
         characters = [
-            self.scene_characters.item(index).data(Qt.UserRole)
+            self.scene_characters.item(index).text()
             for index in range(self.scene_characters.count())
             if self.scene_characters.item(index).checkState() == Qt.Checked
         ]
@@ -2477,89 +2459,85 @@ class ProjectWindow(QMainWindow):
             self.scene_list.blockSignals(False)
 
     def populate_scene_characters(self, selected):
-        """Display scoped selections and retain names whose references are missing."""
         self.scene_characters.blockSignals(True)
         self.scene_characters.clear()
-        known = {character.selection_key: character for character in self.characters}
-        for key in dict.fromkeys([*known, *selected]):
-            character = known.get(key)
-            item = QListWidgetItem(character.display_name if character else f"{key} (missing)")
-            item.setData(Qt.UserRole, key)
+        for character in self.characters:
+            item = QListWidgetItem(character.name)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.Checked if key in selected else Qt.Unchecked)
+            item.setCheckState(Qt.Checked if character.name in selected else Qt.Unchecked)
             self.scene_characters.addItem(item)
         self.scene_characters.blockSignals(False)
 
     def reload_characters(self):
-        """Refresh the shared and project character libraries and scene status."""
+        """Refresh the character library and any affected image scene status."""
         try:
-            characters = load_characters()
-            if self.current_project_file:
-                characters = load_project_characters(self.project_paths(), characters)
-            self.characters = characters
+            self.characters = load_characters()
         except Exception as exc:
             QMessageBox.critical(self, "Character library error", str(exc))
             self.characters = []
         self.character_list.clear()
         for character in self.characters:
             suffix = f" — {Path(character.image_path).name}" if character.image_path else ""
-            self.character_list.addItem(character.display_name + suffix)
+            self.character_list.addItem(character.name + suffix)
         selected = self.scenes[self.current_scene_index].character_names if 0 <= self.current_scene_index < len(self.scenes) else []
         self.populate_scene_characters(selected)
         self.clear_image_scene_status()
         self.schedule_estimate_refresh()
 
-    def open_character_editor(self):
-        """Launch the standalone editor with this project's library available."""
-        args = [str(Path(__file__).with_name("venice-ai-character-editor.py"))]
-        if self.current_project_file:
-            args.append(str(self.current_project_file))
-        QProcess.startDetached(sys.executable, args)
-
     def new_character(self):
-        """Create a shared or project-local character and import its selected image."""
-        dialog = CharacterDialog(self, project_available=self.current_project_file is not None)
-        if dialog.exec() == QDialog.Accepted and self.save_character_library(None, dialog.character()):
+        """Create a character and import its selected image into the shared library."""
+        dialog = CharacterDialog(self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        character = dialog.character()
+        if any(item.name.casefold() == character.name.casefold() for item in self.characters):
+            QMessageBox.warning(self, "Duplicate character", "A character with that name already exists.")
+            return
+        if self.save_character_library([*self.characters, character]):
             self.reload_characters()
 
     def edit_character(self):
-        """Save revised details and update the current project's scene selections."""
+        """Save revised character details and update the project's scene selections."""
         row = self.character_list.currentRow()
         if row < 0:
             return
-        original = self.characters[row]
-        dialog = CharacterDialog(self, original)
+        old_name = self.characters[row].name
+        dialog = CharacterDialog(self, self.characters[row])
         if dialog.exec() != QDialog.Accepted:
             return
         updated = dialog.character()
-        if not self.save_character_library(original, updated):
+        if any(index != row and item.name.casefold() == updated.name.casefold() for index, item in enumerate(self.characters)):
+            QMessageBox.warning(self, "Duplicate character", "A character with that name already exists.")
+            return
+        characters = self.characters.copy()
+        characters[row] = updated
+        if not self.save_character_library(characters):
             return
         for scene in self.scenes:
-            scene.character_names = [updated.selection_key if name == original.selection_key else name
-                                     for name in scene.character_names]
+            scene.character_names = [updated.name if name == old_name else name for name in scene.character_names]
         self.reload_characters()
 
     def delete_character(self):
-        """Remove one character from its library and the current project's scenes."""
+        """Remove a character from the library and from the current project's scenes."""
         row = self.character_list.currentRow()
         if row < 0:
             return
         character = self.characters[row]
-        if QMessageBox.question(self, "Delete character", f"Delete '{character.display_name}' from its library?") != QMessageBox.Yes:
+        if QMessageBox.question(self, "Delete character", f"Delete '{character.name}' from the library?") != QMessageBox.Yes:
             return
-        if not self.save_character_library(character, None):
+        characters = self.characters.copy()
+        characters.pop(row)
+        if not self.save_character_library(characters):
             return
         for scene in self.scenes:
-            scene.character_names = [name for name in scene.character_names if name != character.selection_key]
+            scene.character_names = [name for name in scene.character_names if name != character.name]
         self.reload_characters()
 
-    def save_character_library(self, original, updated):
-        """Save one change in the appropriate library and report conflicts."""
+    def save_character_library(self, characters):
+        """Save proposed library changes and report image import or JSON write failures."""
         try:
-            character = updated if updated is not None else original
-            path = self.project_paths().character_library if character.scope == "project" else CHARACTERS_PATH
-            update_character(original, updated, path)
-        except (OSError, RuntimeError, ValueError) as exc:
+            save_characters(characters)
+        except (OSError, ValueError) as exc:
             QMessageBox.critical(self, "Character library error", str(exc))
             return False
         return True
@@ -3200,7 +3178,6 @@ class ProjectWindow(QMainWindow):
                 break
         self.subtitle_size_spin.setValue(int(subtitle_style.get("font_size", 22)))
         self.scenes = scenes
-        self.reload_characters()
         for index, scene in enumerate(self.scenes, 1):
             scene.number = index
         with QSignalBlocker(self.model_combo):
@@ -3235,10 +3212,6 @@ class ProjectWindow(QMainWindow):
             validate_cues(cues, media_duration or None)
         if not self.scenes:
             raise ValueError("Add at least one scene to the queue.")
-        known = {character.selection_key for character in self.characters}
-        missing = {name for scene in self.scenes for name in scene.character_names if name not in known}
-        if missing:
-            raise ValueError("Missing characters: " + ", ".join(sorted(missing)))
         model_data = self.model_combo.currentData()
         if not model_data:
             raise ValueError("Refresh and select a current video model.")

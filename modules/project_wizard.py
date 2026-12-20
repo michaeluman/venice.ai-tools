@@ -64,8 +64,6 @@ class OrganizeProjectDialog(QDialog):
             choice = QComboBox()
             choice.addItem("Leave in place", None)
             for directory in paths.resource_directories:
-                if directory in (paths.characters, paths.character_images):
-                    continue
                 choice.addItem(directory.relative_to(paths.root).as_posix() + "/", str(directory))
             choice.setCurrentIndex(choice.findData(str(suggested)))
             self.table.setCellWidget(row, 1, choice)

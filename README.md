@@ -20,7 +20,6 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Story Writer | `venice-ai-story-writer.py` | Write and revise long-form Markdown with Venice chat models. |
 | Image Generator | `venice-ai-image.py` | Generate image variants with model-aware dimensions, styles, and parameters. |
 | Image Editor | `venice-ai-image-edit.py` | Compare an original image with successive prompt-driven edits and export revisions. |
-| Character Editor | `venice-ai-character-editor.py` | Manage global and project-local characters, generate matching front, side and back views, and refine each image. |
 | Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
 | Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
@@ -78,7 +77,7 @@ Export the API key before starting a tool:
 export VENICE_API_KEY="your-api-key"
 ```
 
-This method works with every Venice entry point and the Suno Music Project's songwriting feature. The Story Writer, Image Generator, Image Editor, Character Editor, Text-to-Speech tool, and Suno Music Project can also read `VENICE_API_KEY` from a local `.env` or `venice.env` file:
+This method works with every Venice entry point and the Suno Music Project's songwriting feature. The Story Writer, Image Generator, Image Editor, Text-to-Speech tool, and Suno Music Project can also read `VENICE_API_KEY` from a local `.env` or `venice.env` file:
 
 ```dotenv
 VENICE_API_KEY="your-api-key"
@@ -149,7 +148,7 @@ Use the **Prompt** menu to save a complete prompt configuration as JSON, save th
 
 Use **Project → Save Project As…** to store the current destination directory and filename prefix in a project JSON file. **Open Project…** applies those settings, and **Close Project** restores the standalone output settings.
 
-To edit an image, select a model labeled **Image-to-image**. Use **Add Images…** to attach local files and **Add Character…** to pick from the global character library. Character descriptions are included in the edit prompt, and characters with an image contribute a reference. The request needs at least one image. Drag entries to reorder them so the first image is the base image. The model determines how many images the request can include.
+To edit an image, select a model labeled **Image-to-image**. Use **Add Images…** to attach local files and **Add Character…** to pick from the Venice AI Video Project character library. Character descriptions are included in the edit prompt, and characters with an image contribute a reference. The request needs at least one image. Drag entries to reorder them so the first image is the base image. The model determines how many images the request can include.
 
 ## Image Editor
 
@@ -186,27 +185,6 @@ python venice-ai-image-edit.py --input original.jpg --output edited.png \
 ```
 
 Repeating `--prompt` applies each instruction to the previous result. The output is saved after each successful edit, so a later request failure leaves the last completed image available. Use `--help` to see the other options. Python applications can also import `edit_image`, `fetch_edit_models`, `EditImage`, and `EditSession` from `modules.image_edit` without importing Qt.
-
-## Character Editor
-
-Launch the standalone character generator and library manager.
-
-```bash
-python venice-ai-character-editor.py
-```
-
-You can also pass an existing video, slideshow or Suno music project JSON file on the command line, or choose **Open Project…** in the editor. Use **Global Library** for reusable characters and the project library for characters specific to that production. Video and slideshow projects offer a **Character Editor…** button and a character-library reload control.
-
-1. Select a character or choose **New Character**. Enter its name, description and generation prompt.
-2. Choose the front image model, side/back editing model and aspect ratio. Select **Generate All 3 Views** to generate a front view and derive separate side and back views from it. **Generate Missing Views** can complete an existing character.
-3. Import or clear individual views, or choose **Edit…** to refine an image with the Image Editor's comparison, prompt and revision-history features. Choose **Use This View** to return the selected revision.
-4. Select **Save Character**. Global definitions and images are stored under `~/.local/share/venice-ai-video/`. Project-local definitions and images are stored under `<project>/characters/`. The video and slideshow builders use the front reference and description when a character is selected.
-
-![Character Editor showing three character views](images/character-editor/01-turnaround.png)
-
-Choose **Settings → Theme → Light** or **Dark** to change the appearance. The selected theme is remembered and also applies to the integrated view editor.
-
-See the [Character Editor user manual](docs/venice-ai-character-editor-user-manual.md) for the illustrated workflow, scoped storage and compatibility with older characters.
 
 ## Video Generator
 
@@ -272,7 +250,7 @@ This application is intended for longer videos authored scene by scene:
 1. Open an existing project or choose **New Project**. The wizard remembers your parent directory and creates a folder named after the project.
 2. Describe the overall video style, then choose your video model, resolution, aspect ratio, and maximum segment length. For **Image-to-video**, choose a starting image or generate it from the first scene at render time. Each later scene starts from the previous scene's final frame.
 3. Optionally choose an MP3 or WAV soundtrack and a title card with a caption. Supply a still image, leave it blank to generate a still from the overall style, or choose a text-to-video model to generate a video title. A soundtrack creates a scene queue sized to cover its duration.
-4. Select **Create Project** to save the project JSON and open the editor. Add an overall visual style, create or select recurring global or project-local characters, and write each scene prompt.
+4. Select **Create Project** to save the project JSON and open the editor. Add an overall visual style, create any recurring characters, and write each scene prompt.
 5. For a music video, enter or import lyrics, optionally isolate vocals with Demucs, and review timed SRT subtitles before rendering.
 6. Select **Estimate Cost** for a live Venice quote. **Start Generation** saves and renders the project. Reusable scenes are stored in `video/scenes`, final videos in `video/output`, and lyrics and subtitles in `metadata`.
 
@@ -301,7 +279,7 @@ python venice-ai-slideshow-project.py "/path/to/song.venice-slideshow-project.js
 Choose **Settings → Theme → Light** or **Dark** to change the appearance. The application remembers your choice.
 
 1. Create a project, choose the WAV or MP3 soundtrack, and set your preferred seconds per slide. The editor builds a slide plan covering the song. Choose the aspect ratio, overall visual style, and Venice text-to-image and reference image models. **Refresh Venice Models** retrieves the currently available selections.
-2. On **Slides**, enter each scene's prompt, adjust its duration, and select recurring characters from the global or project-local library. Use **Character Editor…** to create or refine them, then **Reload Character Library** to refresh the selections. Automatic mode uses the selected characters' reference images when available. You can also specify text-to-image, reference-to-image, or import a local still.
+2. On **Slides**, enter each scene's prompt, adjust its duration, and select recurring characters from the Video Project Builder's shared character library. Automatic mode uses the selected characters' reference images when available. You can also specify text-to-image, reference-to-image, or import a local still.
 3. Generate each slide individually to preview and refine the result, or select **Generate Missing Images** to fill the plan. Images are reused when their inputs are unchanged. The final slide automatically adjusts to cover the rest of the song.
 4. On **Lyrics & Subtitles**, import the lyrics file from Suno or paste the lyrics. Extract the vocal stem using Demucs, then generate timed subtitles with Whisper and review the editable SRT. You may also import a vocal stem or an existing SRT file.
 5. On **Title & Render**, optionally enable the static title card. Choose a local title image or generate a background from a prompt, enter the title caption, and select its alignment. Choose the caption font from the installed system fonts and set its size. Select a **Transition effect** and **Transition duration**, output resolution, and subtitle burn-in. The title precedes the song and the final subtitle timings are shifted accordingly.
@@ -315,7 +293,7 @@ Choose **Crossfade**, **Dissolve**, fades through black or white, directional wi
 
 For transitions such as crossfades and wipes, FFmpeg blends the next image into the end of the outgoing still, automatically limiting the transition to half the duration of either neighboring still. A zero-second duration produces cuts. The planned slide boundaries, soundtrack length and title-related subtitle offset are preserved. Existing projects default to their previous fade behavior. Render again to try a different effect using the cached images.
 
-Projects retain their imported media, generated stills, settings, slide prompts and local characters under `characters/`. The final MP4 is stored in `video/output`, lyrics in `metadata/slideshow-lyrics.txt`, song-relative subtitles in `metadata/slideshow-song.srt`, and video-relative subtitles in `metadata/<project-name>-rendered.srt`.
+Projects retain their imported media, generated stills, settings and slide prompts. The final MP4 is stored in `video/output`, lyrics in `metadata/slideshow-lyrics.txt`, song-relative subtitles in `metadata/slideshow-song.srt`, and video-relative subtitles in `metadata/<project-name>-rendered.srt`.
 
 Image generation uses `VENICE_API_KEY` (including the supported local environment files). Projects using local stills can render with FFmpeg alone. The shared `requirements.txt` includes the packages for optional vocal isolation and lyric alignment.
 

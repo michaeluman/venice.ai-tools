@@ -43,21 +43,6 @@ class ProjectPaths:
         return self.root / "images"
 
     @property
-    def characters(self):
-        """Return the project's private character library directory."""
-        return self.root / "characters"
-
-    @property
-    def character_images(self):
-        """Return the directory for project-local character reference images."""
-        return self.characters / "images"
-
-    @property
-    def character_library(self):
-        """Return the project-local character definitions file."""
-        return self.characters / "characters.json"
-
-    @property
     def scenes(self):
         return self.root / "video" / "scenes"
 
@@ -77,8 +62,7 @@ class ProjectPaths:
     @property
     def resource_directories(self):
         """Return the persistent destinations for project resources."""
-        return (self.audio, self.images, self.scenes, self.output, self.metadata,
-                self.characters, self.character_images)
+        return (self.audio, self.images, self.scenes, self.output, self.metadata)
 
     def create(self):
         for path in (*self.resource_directories, self.temporary):

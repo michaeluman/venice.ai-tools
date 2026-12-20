@@ -36,9 +36,9 @@ ready to review and share.
    downloads, where available under the connected account, stay organized with
    the project and its corresponding lyric files.
 3. **Establish the visual identity.** Generate illustrations, locations,
-   portraits, and title artwork with Venice. Use the Character Editor to
-   generate front, side and back views of recurring subjects, save character
-   descriptions, and refine the art through successive prompt-driven edits.
+   portraits, and title artwork with Venice. Save character descriptions and
+   reference images for recurring subjects, and refine the art through
+   successive prompt-driven edits.
 4. **Build the visual production.** Import the chosen soundtrack into the Video
    Project Builder or Music Slideshow. Both can prepare a timeline that covers
    the song, giving the creator a framework for introducing scenes, characters,
@@ -59,7 +59,7 @@ downloads together. Screenshot from the application's offline demonstration.*
 
 The **Video Project Builder** gives creators scene-by-scene control over a
 long-form visual production. Establish an overall visual style, write the action
-for each scene, and select recurring characters from the global or project-specific library.
+for each scene, and select recurring characters from a shared library.
 Text-to-video, image-to-video, and reference-to-video models open up different
 approaches to visual storytelling.
 
@@ -124,18 +124,6 @@ and details before committing it to a larger production.
 
 *The Image Editor provides visual comparison and a revision history for the
 selected image. Screenshot from the application's offline demonstration.*
-
-The **Character Editor** provides a dedicated workspace to establish a cast's
-visual identity. Describe each character, generate three turnaround views,
-and refine individual views using the Image Editor's revision workflow. Keep
-widely reusable characters in the shared global library or save characters
-within a particular project's own directory. The video and slideshow tools
-use the selected character's primary reference and description.
-
-![Character Editor showing the front, side and back views of a character](../images/character-editor/01-turnaround.png)
-
-*The Character Editor keeps the character definition and three reference views
-together. Screenshot from an offline demonstration.*
 
 ### Give images motion
 
@@ -223,5 +211,4 @@ project.
 [Installation and tool guide](../README.md) ·
 [Suno Music Project manual](suno-ai-music-project-user-manual.md) ·
 [Video Project Builder manual](venice-ai-video-project-user-manual.md) ·
-[Image Editor manual](venice-ai-image-edit-user-manual.md) ·
-[Character Editor manual](venice-ai-character-editor-user-manual.md)
+[Image Editor manual](venice-ai-image-edit-user-manual.md)
