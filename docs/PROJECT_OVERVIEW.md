@@ -35,15 +35,16 @@ ready to review and share.
    them in the application, and retain the versions you like. MP3 and WAV
    downloads, where available under the connected account, stay organized with
    the project and its corresponding lyric files.
-3. **Establish the visual identity.** Generate illustrations, locations,
+3. **Enhance the soundtrack.** Open a recorded demo or generated WAV in Audio Post-Processing. Separate vocals and instruments, adjust the mix and effects independently, compare it with the original, and export the refined soundtrack.
+4. **Establish the visual identity.** Generate illustrations, locations,
    portraits, and title artwork with Venice. Save character descriptions and
    reference images for recurring subjects, and refine the art through
    successive prompt-driven edits.
-4. **Build the visual production.** Import the chosen soundtrack into the Video
+5. **Build the visual production.** Import the chosen soundtrack into the Video
    Project Builder or Music Slideshow. Both can prepare a timeline that covers
    the song, giving the creator a framework for introducing scenes, characters,
    imagery, and visual changes as the music unfolds.
-5. **Synchronize and finish.** Import the lyrics, isolate the vocals with Demucs,
+6. **Synchronize and finish.** Import the lyrics, isolate the vocals with Demucs,
    and use faster-whisper to help establish timing. Review the resulting
    subtitle cues, design a title card, and render an MP4 with FFmpeg using the
    original soundtrack and optional on-screen lyrics.
@@ -52,6 +53,26 @@ ready to review and share.
 
 *The Suno Music Project keeps songwriting, alternate performances, and file
 downloads together. Screenshot from the application's offline demonstration.*
+
+## Enhance a recorded or generated performance
+
+The **Audio Post-Processing** app brings local stem separation, mixing and
+audio enhancement into a portable project. Import a human-recorded demo or a
+WAV exported by a music generator. Work with the complete recording or split
+it into four or six Demucs stems, including vocals, drums, bass and other
+instruments, with guitar and piano available in the six-stem model.
+
+Each track has independent gain, balance, mute and solo, noise reduction,
+three-band EQ, frequency cutoffs and compression. Preview the selected track,
+compare a rendered mix against the original, and export a peak-protected WAV
+or individual enhanced stems for further production. The application keeps the
+original and extracted audio in the project, with mixer settings stored
+separately. Processing requires FFmpeg and the shared Python environment, and
+Demucs may download weights at first use.
+
+![Audio Post-Processing mixer with vocal enhancement controls and separated stems](../images/audio-post-processing/mixer.png)
+
+*The mixer supports both recorded demos and AI-generated soundtracks.*
 
 ## Two ways to bring music to the screen
 
@@ -207,5 +228,6 @@ project.
 
 [Installation and tool guide](../README.md) ·
 [Suno Music Project manual](suno-ai-music-project-user-manual.md) ·
+[Audio Post-Processing manual](venice-ai-audio-post-processing-user-manual.md) ·
 [Video Project Builder manual](venice-ai-video-project-user-manual.md) ·
 [Image Editor manual](venice-ai-image-edit-user-manual.md)

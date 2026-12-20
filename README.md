@@ -24,6 +24,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
 | Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, fades, title cards, and timed lyrics. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
+| Audio Post-Processing | `venice-ai-audio-post-processing.py` | Enhance recorded or AI-generated WAVs, isolate stems, remix individual tracks and export a new WAV. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
 | Model Listing Helper | `list-models.py` | Print model metadata matching Wan 2.7 from the Venice models endpoint. |
@@ -36,7 +37,7 @@ For Python integration, reusable module APIs and example code, see the
 - Python 3.10 or newer
 - A Venice.ai API key for Venice tools and the optional Suno songwriting feature
 - A Suno account for music generation in the Suno Music Project
-- FFmpeg on `PATH` for either video generator
+- FFmpeg and FFprobe on `PATH` for video and local audio processing
 - A desktop environment capable of running PySide6 applications
 
 Install FFmpeg on Ubuntu or Debian with:
@@ -57,7 +58,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-The shared `requirements.txt` installs the Python dependencies for every application, including Suno's MCP client, Demucs for vocal isolation, and faster-whisper for transcription.
+The shared `requirements.txt` installs the Python dependencies for every application, including Suno's MCP client, Demucs for vocal and instrument separation, and faster-whisper for transcription.
 
 ## Automated tests
 
@@ -344,6 +345,26 @@ Use the numbered file that matches the chosen soundtrack. Use
 repeat a missing download. The application retains the original generation's
 idempotency key so a retry within Suno's 24-hour window reuses the same request.
 Select a saved take to play it in the GUI or open the project folder.
+
+## Audio Post-Processing
+
+<p align="center">
+  <img src="images/audio-post-processing/mixer.png" alt="Audio Post-Processing mixer with six separated tracks and vocal enhancement controls" width="85%">
+</p>
+
+Start the application:
+
+```bash
+python venice-ai-audio-post-processing.py
+```
+
+1. Select **New from WAV…**, choose a live recorded demo or AI-generated WAV, and select a destination parent folder for a portable audio project.
+2. Play the original or edit the full mix. Select a four- or six-stem Demucs model and **Extract stems** to separate vocals and instruments.
+3. Adjust the mixer gain, balance, mute and solo for each track. Select a track to apply noise reduction, bass/presence/treble EQ, high- and low-pass frequency filters, and compression.
+4. Select **Render & play mix** to audition your changes, or play the original at the corresponding playback position.
+5. Use **Save project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio.
+
+All audio processing is local. A first separation may download model weights. The six-stem model adds guitar and piano to vocals, drums, bass and other; instruments outside those categories remain grouped in Other, and separation quality varies with the recording. Outputs are stereo 44.1 kHz, 24-bit WAV with peak protection. See the [Audio Post-Processing user manual](docs/venice-ai-audio-post-processing-user-manual.md) for control details, project storage and troubleshooting.
 
 ## Classic one-minute video generator
 
