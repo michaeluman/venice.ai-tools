@@ -31,11 +31,34 @@ FPS = 30
 DEFAULT_TEXT_MODEL = "venice-sd35"
 DEFAULT_REFERENCE_MODEL = "firered-image-edit"
 ASPECT_RATIOS = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1)}
+TRANSITIONS = {
+    "fade_in_out": "Fade in / fade out",
+    "cut": "Cut (no transition)",
+    "fade": "Crossfade",
+    "dissolve": "Dissolve",
+    "fadeblack": "Fade through black",
+    "fadewhite": "Fade through white",
+    "wipeleft": "Wipe left",
+    "wiperight": "Wipe right",
+    "wipeup": "Wipe up",
+    "wipedown": "Wipe down",
+    "slideleft": "Slide left",
+    "slideright": "Slide right",
+    "slideup": "Slide up",
+    "slidedown": "Slide down",
+    "circleopen": "Circle open",
+    "circleclose": "Circle close",
+    "horzopen": "Horizontal open",
+    "vertopen": "Vertical open",
+    "radial": "Radial wipe",
+    "pixelize": "Pixelize",
+    "hblur": "Horizontal blur",
+}
 DEFAULTS = {
     "audio_path": "", "audio_seconds": 0.0, "overall_style": "", "seconds_per_slide": 10.0,
     "text_model": DEFAULT_TEXT_MODEL, "reference_model": DEFAULT_REFERENCE_MODEL,
     "image_sizing": "auto", "image_resolution": "1K", "aspect_ratio": "16:9",
-    "video_resolution": "1080p", "fade_seconds": 0.5,
+    "video_resolution": "1080p", "transition": "fade_in_out", "fade_seconds": 0.5,
     "title_enabled": False, "title_image_path": "", "title_prompt": "", "title_seconds": 5.0,
     "title_caption": "", "title_alignment": 2, "title_revision": 0,
     "lyrics_text": "", "srt_text": "", "vocal_path": "", "whisper_model": "small",
@@ -454,22 +477,42 @@ def prepare_music(project, mode, cancel, progress):
         project.save()
 
 
-def _render_still(ffmpeg, image, output, frames, size, fade, cancel, caption_filter=""):
+def _render_still(ffmpeg, image, output, frames, size, fade, cancel, caption_filter="", *,
+                  transition="fade_in_out", next_image=None, next_frames=0):
+    """Encode a still, optionally blending into the next one before the scheduled cut."""
     duration = frames / FPS
-    filters = [title_frame_filter(size), f"fps={FPS}", "format=yuv420p"]
+    # Limit the overlap to half of either still and FFmpeg's 60-second xfade limit.
+    overlap = 0
+    if next_image and transition not in ("fade_in_out", "cut"):
+        overlap = min(round(min(max(0.0, fade), 60) * FPS), frames // 2, next_frames // 2)
+    blending = overlap > 1
+    pixel_format = "yuv444p" if blending else "yuv420p"
+    still_filter = f"{title_frame_filter(size)},fps={FPS},format={pixel_format}"
+    filters = [still_filter]
     if caption_filter:
         filters.append(caption_filter)
-    fade = min(max(0.0, fade), duration / 2)
-    if fade >= 1 / FPS:
-        filters.extend((f"fade=t=in:st=0:d={fade:.6f}",
-                        f"fade=t=out:st={duration-fade:.6f}:d={fade:.6f}"))
-    run_cancellable([ffmpeg, "-nostdin", "-y", "-loop", "1", "-framerate", str(FPS), "-i", image,
-                     "-vf", ",".join(filters), "-frames:v", str(frames), "-an",
+
+    command = [ffmpeg, "-nostdin", "-y", "-loop", "1", "-framerate", str(FPS), "-i", image]
+    if blending:
+        # The incoming image is available early, while the output still has its original frame count.
+        graph = (f"[0:v]{','.join(filters)}[outgoing];[1:v]{still_filter}[incoming];"
+                 f"[outgoing][incoming]xfade=transition={transition}:duration={overlap / FPS:.6f}:"
+                 f"offset={(frames - overlap) / FPS:.6f},format=yuv420p[video]")
+        command.extend(["-loop", "1", "-framerate", str(FPS), "-i", next_image,
+                        "-filter_complex", graph, "-map", "[video]"])
+    else:
+        if transition == "fade_in_out":
+            fade = min(max(0.0, fade), duration / 2)
+            if fade >= 1 / FPS:
+                filters.extend((f"fade=t=in:st=0:d={fade:.6f}",
+                                f"fade=t=out:st={duration-fade:.6f}:d={fade:.6f}"))
+        command.extend(["-vf", ",".join(filters)])
+    run_cancellable([*command, "-frames:v", str(frames), "-an",
                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", output], cancel)
 
 
 def render_slideshow(project, images, title, cancel, progress):
-    """Build a soundtrack-length MP4 locally and publish only a successful render."""
+    """Render the project's still transitions, soundtrack and subtitles to an MP4."""
     settings = project.settings
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -481,6 +524,12 @@ def render_slideshow(project, images, title, cancel, progress):
     frames = timeline_frames(project.slides, seconds)
     if len(images) != len(frames):
         raise ValueError("Generate an image for every slide before rendering.")
+    transition = settings.get("transition", DEFAULTS["transition"])
+    if transition not in TRANSITIONS:
+        raise ValueError(f"Unsupported slideshow transition: {transition}")
+    fade = float(settings["fade_seconds"])
+    if not math.isfinite(fade):
+        raise ValueError("Choose a finite transition duration.")
     title_frames = round(float(settings["title_seconds"]) * FPS) if title else 0
     if title and title_frames < 1:
         raise ValueError("Choose a positive title duration.")
@@ -504,17 +553,21 @@ def render_slideshow(project, images, title, cancel, progress):
                 caption_style = subtitle_filter(title_srt, settings["font_name"], settings["font_size"],
                                                 title_caption_alignment(settings["title_alignment"]))
             clip = temp / "title.mp4"
-            _render_still(ffmpeg, title, clip, title_frames, size, settings["fade_seconds"], cancel, caption_style)
-            files.append(clip)
+            _render_still(ffmpeg, title, clip, title_frames, size, fade, cancel, caption_style,
+                          transition=transition, next_image=images[0], next_frames=frames[0])
+            files.append((clip, title_frames))
         for index, (image, count) in enumerate(zip(images, frames), 1):
             if cancel.is_set():
                 raise OperationCancelled("Slideshow rendering cancelled.")
             progress(f"Rendering still {index} of {len(images)}…")
             clip = temp / f"slide-{index:04d}.mp4"
-            _render_still(ffmpeg, image, clip, count, size, settings["fade_seconds"], cancel)
-            files.append(clip)
+            _render_still(ffmpeg, image, clip, count, size, fade, cancel, transition=transition,
+                          next_image=images[index] if index < len(images) else None,
+                          next_frames=frames[index] if index < len(frames) else 0)
+            files.append((clip, count))
         playlist = temp / "concat.txt"
-        playlist.write_text("".join(f"file '{clip.name}'\n" for clip in files), encoding="utf-8")
+        playlist.write_text("".join(f"file '{clip.name}'\nduration {count / FPS:.6f}\n"
+                                    for clip, count in files), encoding="utf-8")
         stitched = temp / "slideshow.mp4"
         run_cancellable([ffmpeg, "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", playlist,
                          "-c", "copy", stitched], cancel)

@@ -80,10 +80,13 @@ use character references for a coherent cast, or import existing artwork. Each
 slide has its own prompt and duration, and the application adjusts the final
 slide to complete the soundtrack.
 
-Adjustable fades, title cards, and synchronized lyrics turn the image sequence
-into a finished video. By using still imagery and local assembly, this workflow
-can reduce generation costs and makes visual storytelling accessible even for
-projects where generating every second as motion video would be expensive. A
+Adjustable FFmpeg transitions, title cards, and synchronized lyrics turn the image
+sequence into a finished video. Choose cuts, fades, crossfades, dissolves, wipes,
+slides, and other effects with a project-wide duration. The transitions fit inside
+the existing slide timeline, preserving soundtrack and lyric timing. By using still
+imagery and local assembly, this workflow can reduce generation costs and make
+visual storytelling accessible even for projects where generating every second
+as motion video would be expensive. A
 slideshow made entirely from existing images can render locally without Venice
 generation requests.
 

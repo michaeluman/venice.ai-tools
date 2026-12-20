@@ -23,7 +23,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Character Editor | `venice-ai-character-editor.py` | Manage global and project-local characters, generate matching front, side and back views, and refine each image. |
 | Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
-| Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, fades, title cards, and timed lyrics. |
+| Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
@@ -37,7 +37,7 @@ For Python integration, reusable module APIs and example code, see the
 - Python 3.10 or newer
 - A Venice.ai API key for Venice tools and the optional Suno songwriting feature
 - A Suno account for music generation in the Suno Music Project
-- FFmpeg on `PATH` for either video generator
+- FFmpeg on `PATH` for video rendering (4.4 or newer for the slideshow transition effects)
 - A desktop environment capable of running PySide6 applications
 
 Install FFmpeg on Ubuntu or Debian with:
@@ -304,8 +304,16 @@ Choose **Settings → Theme → Light** or **Dark** to change the appearance. Th
 2. On **Slides**, enter each scene's prompt, adjust its duration, and select recurring characters from the global or project-local library. Use **Character Editor…** to create or refine them, then **Reload Character Library** to refresh the selections. Automatic mode uses the selected characters' reference images when available. You can also specify text-to-image, reference-to-image, or import a local still.
 3. Generate each slide individually to preview and refine the result, or select **Generate Missing Images** to fill the plan. Images are reused when their inputs are unchanged. The final slide automatically adjusts to cover the rest of the song.
 4. On **Lyrics & Subtitles**, import the lyrics file from Suno or paste the lyrics. Extract the vocal stem using Demucs, then generate timed subtitles with Whisper and review the editable SRT. You may also import a vocal stem or an existing SRT file.
-5. On **Title & Render**, optionally enable the static title card. Choose a local title image or generate a background from a prompt, enter the title caption, and select its alignment. Choose the caption font from the installed system fonts and set its size. Set the fade time for each still, output resolution, and subtitle burn-in. The title precedes the song and the final subtitle timings are shifted accordingly.
+5. On **Title & Render**, optionally enable the static title card. Choose a local title image or generate a background from a prompt, enter the title caption, and select its alignment. Choose the caption font from the installed system fonts and set its size. Select a **Transition effect** and **Transition duration**, output resolution, and subtitle burn-in. The title precedes the song and the final subtitle timings are shifted accordingly.
 6. Select **Generate Missing Images & Render Video**. Venice generates missing stills and FFmpeg assembles the slideshow with the original soundtrack. **Open Rendered Video** opens the finished MP4.
+
+<p align="center">
+  <img src="images/slideshow-project/title-render.png" alt="Music Slideshow Title and Render page showing the crossfade transition and duration controls" width="85%">
+</p>
+
+Choose **Crossfade**, **Dissolve**, fades through black or white, directional wipes and slides, circle and radial effects, horizontal or vertical opening effects, **Pixelize**, or **Horizontal blur** for transitions between stills. **Fade in / fade out** applies the original effect at both ends of each still, and **Cut (no transition)** switches directly between images. The effect is saved with the project and also applies from the opening title to the first song image.
+
+For transitions such as crossfades and wipes, FFmpeg blends the next image into the end of the outgoing still, automatically limiting the transition to half the duration of either neighboring still. A zero-second duration produces cuts. The planned slide boundaries, soundtrack length and title-related subtitle offset are preserved. Existing projects default to their previous fade behavior. Render again to try a different effect using the cached images.
 
 Projects retain their imported media, generated stills, settings, slide prompts and local characters under `characters/`. The final MP4 is stored in `video/output`, lyrics in `metadata/slideshow-lyrics.txt`, song-relative subtitles in `metadata/slideshow-song.srt`, and video-relative subtitles in `metadata/<project-name>-rendered.srt`.
 

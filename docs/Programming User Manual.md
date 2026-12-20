@@ -991,6 +991,7 @@ The slideshow module manages soundtrack-driven presentations in which every slid
 - `FPS` is 30.
 - `DEFAULT_TEXT_MODEL` and `DEFAULT_REFERENCE_MODEL` are `venice-sd35` and `firered-image-edit`.
 - `ASPECT_RATIOS` supports landscape 16:9, portrait 9:16 and square 1:1.
+- `TRANSITIONS` maps stored transition IDs to their display labels. `"fade_in_out"` selects the original per-still fade, `"cut"` selects direct cuts, and the other IDs are FFmpeg `xfade` effects such as `"fade"` (crossfade), `"dissolve"`, `"wipeleft"`, and `"slideup"`.
 - `DEFAULTS` contains the default project settings. The project starts at 10 seconds per slide, 1080p video, 16:9 aspect ratio, a 0.5-second fade, and an optional five-second title.
 
 ### Project setting groups
@@ -998,7 +999,8 @@ The slideshow module manages soundtrack-driven presentations in which every slid
 | Group | Settings |
 | --- | --- |
 | Soundtrack and timing | `audio_path`, `audio_seconds`, `seconds_per_slide` |
-| Generation and appearance | `overall_style`, `text_model`, `reference_model`, `image_sizing`, `image_resolution`, `aspect_ratio`, `video_resolution`, `fade_seconds` |
+| Generation and appearance | `overall_style`, `text_model`, `reference_model`, `image_sizing`, `image_resolution`, `aspect_ratio`, `video_resolution` |
+| Slide transitions | `transition`, `fade_seconds` (the transition duration in seconds, including for `xfade` effects) |
 | Title card | `title_enabled`, `title_image_path`, `title_prompt`, `title_seconds`, `title_caption`, `title_alignment`, `title_revision` |
 | Lyrics and subtitles | `lyrics_text`, `srt_text`, `vocal_path`, `whisper_model`, `burn_subtitles`, `font_name`, `font_size` |
 
@@ -1052,16 +1054,18 @@ The still cache key changes with the prompt, model, framing, reference-image con
 | Signature | Behavior |
 | --- | --- |
 | `prepare_music(project, mode, cancel, progress)` | Checks the soundtrack, extracts or reuses vocals and saves the vocal path. In `"subtitles"` mode, transcribes and aligns authored lyrics or creates draft cues from the transcription. Saves the lyrics/SRT settings and sidecars. |
-| `render_slideshow(project, images, title, cancel, progress)` | Renders all stills with fades, optionally inserts the title and caption, installs the original soundtrack with the corresponding delay, optionally burns synchronized lyrics and publishes the final MP4. Returns the output `Path`. |
+| `render_slideshow(project, images, title, cancel, progress)` | Renders stills with the selected transition effect, optionally inserts the title and caption, installs the original soundtrack with the corresponding delay, optionally burns synchronized lyrics and publishes the final MP4. Returns the output `Path`. |
 
 Both functions receive a cancellation `Event` and a progress callable that accepts one message string. Give `render_slideshow()` one image per planned slide and a title image path or `None`. The renderer probes the actual soundtrack length, stages media in the project's temporary directory and replaces the published video after successful rendering. When subtitles exist, the offset final-video SRT is stored in metadata.
+
+For projects without a `transition` setting, `"fade_in_out"` is the default, retaining the saved `fade_seconds` value. For other effects, FFmpeg's `xfade` filter blends the next image during the final portion of each outgoing clip, including the optional title clip. Both inputs are normalized to the output dimensions, frame rate, pixel format and sample aspect ratio. The overlap is rounded to frames and capped at half the length of either neighboring still and the filter's 60-second limit. Overlaps shorter than two frames become cuts, and the last still holds its image until the song ends. Every rendered segment retains its planned frame count, so the title duration, soundtrack and SRT timestamps have the same timing for any effect. The original fade setting continues to specify the duration of each fade-in and fade-out separately. FFmpeg 4.4 or newer supports the supplied effects.
 
 | Internal signature | Responsibility |
 | --- | --- |
 | `_atomic_text(path, text)` | Publishes sidecar text atomically. |
 | `_image_signature(project, prompt, references, identity, revision)` | Hashes generation inputs for cache identity. |
 | `_text_payload(settings, prompt, model)` | Chooses model-appropriate sizing fields and produces the text-image request. |
-| `_render_still(ffmpeg, image, output, frames, size, fade, cancel, caption_filter="")` | Encodes a still for its exact frame count. |
+| `_render_still(ffmpeg, image, output, frames, size, fade, cancel, caption_filter="", *, transition="fade_in_out", next_image=None, next_frames=0)` | Encodes a still for its exact frame count and, for `xfade` effects, blends into the supplied next image before the scheduled boundary. |
 
 ### Example — plan a soundtrack-length slideshow
 
@@ -1091,7 +1095,8 @@ from modules.video_project import probe_audio_duration
 project = SlideshowProject.create(Path.cwd(), "Garden Slideshow")
 audio = project.import_asset("song.wav", project.paths.audio)
 duration = probe_audio_duration(project.resolve(audio))
-project.settings.update(audio_path=audio, audio_seconds=duration)
+project.settings.update(audio_path=audio, audio_seconds=duration,
+                        transition="fade", fade_seconds=0.75)
 
 project.slides = [
     Slide(duration / 2, image_path=project.import_asset(name, project.paths.images))
