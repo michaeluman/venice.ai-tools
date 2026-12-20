@@ -23,6 +23,7 @@ Programmer reference for the shared Python modules
 - [15. Venice songwriting](#15-venice-songwriting)
 - [16. Qt themes](#16-qt-themes)
 - [17. Integration, testing and maintenance](#17-integration-testing-and-maintenance)
+- [18. Audio post-processing](#18-audio-post-processing)
 
 ## 1. Development environment
 
@@ -36,7 +37,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Install FFmpeg and FFprobe for video, subtitles, and audio duration probing. FFmpeg must include the libass subtitles filter for caption rendering. Demucs and faster-whisper support local vocal separation and transcription, and their first use may download model weights. PySide6 provides the desktop interfaces. Requests, Pillow, Beautiful Soup and Markdown handle Venice API calls, image data and text extraction. Suno connectivity uses the MCP client, httpx2 and Pydantic.
+Install FFmpeg and FFprobe for video, subtitles, and audio duration probing. FFmpeg must include the libass subtitles filter for caption rendering. Demucs and faster-whisper support local stem separation and transcription, and their first use may download model weights. PySide6 provides the desktop interfaces. Requests, Pillow, Beautiful Soup and Markdown handle Venice API calls, image data and text extraction. Suno connectivity uses the MCP client, httpx2 and Pydantic.
 
 Run Python from the repository root so that `modules` is importable. Use the normal Python import statements in this manual, including when developing a separate command-line script.
 
@@ -87,6 +88,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
+| Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
 | Text to Speech | [venice-ai-tts.py](../venice-ai-tts.py) | `tts` and `html_text_extractor`. |
 | Model Listing Helper | [list-models.py](../list-models.py) | Queries Venice models and prints metadata matching Wan 2.7. |
@@ -1479,3 +1481,89 @@ with patch("modules.image_edit.requests.post",
 When a shared module changes, update its API signatures, option defaults, record structure, side effects and relevant examples in this manual. Prefer using the existing helpers from the appropriate module when integrating a new tool. Keep module docstrings and public class and function docstrings in sync so `pydoc` remains useful alongside this manual.
 
 For interactive operation, refer to the [repository README](../README.md) and the individual desktop user manuals in this directory.
+
+
+## 18. Audio post-processing
+
+[modules/audio_post_processing.py](../modules/audio_post_processing.py) provides
+the local, non-destructive mixing pipeline for recorded and generated WAV
+audio. The shared `music_video.run_cancellable` helper executes both Demucs and
+FFmpeg. NumPy scans the mixed floating-point PCM in bounded chunks to identify
+the peak before conversion to a 24-bit WAV.
+
+### Models and settings
+
+- `STEM_MODELS` maps Demucs model names to the expected lowercase stems. The
+  four-stem `htdemucs` model estimates vocals, drums, bass and other; the six-stem
+  `htdemucs_6s` model also estimates guitar and piano.
+- `SAMPLE_RATE` is 44100 Hz and `MAX_PEAK` is 0.95 of full scale.
+- `TrackSettings(gain=0, pan=0, mute=False, solo=False, noise_reduction=0,
+  low_eq=0, mid_eq=0, high_eq=0, highpass=0, lowpass=22050, compression=False)`
+  is an immutable, validated set of effects. Gain is −60 to +24 dB, pan is −100
+  (left) to +100 (right), noise reduction is 0–30 dB, and EQ gains are −18 to
+  +18 dB. Cutoffs are in Hz. High-pass 0 and low-pass 22050 bypass those filters.
+- `AudioTrack(name, path, settings=TrackSettings())` describes an immutable
+  source track, with a `Path` pointing to the WAV. Use
+  `dataclasses.replace(track, settings=...)` to update controls.
+- `AudioProject(root, source, tracks, model="htdemucs", master_gain=0)` contains
+  the project folder, original WAV, current tracks and master gain (−60 to
+  +24 dB). Its `project_file` property returns `root / "project.json"`.
+  `save()` atomically writes version 1 JSON with relative paths and mixer
+  settings. `AudioProject.load(project_file)` returns a reopened project and
+  requires its referenced audio files to exist within the project directory.
+
+### Processing functions
+
+| Function | Result and behavior |
+| --- | --- |
+| `create_project(source, parent, cancel_event=None)` | Validates the WAV via FFprobe, copies it into a uniquely named project under an existing parent, saves the JSON, and returns an `AudioProject` containing one Original track. |
+| `separate_project(project, model, cancel_event=None)` | Invokes local Demucs with float32 WAV output and returns a new saved project describing the complete stem set. Retains settings for matching names. Earlier stem sets remain in their own folders. |
+| `active_tracks(tracks)` | Returns the tracks included in a mix. Solo restricts the mix to soloed tracks; mute takes precedence. |
+| `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, EQ, compression, gain and balance. |
+| `render_mix(project, output, cancel_event=None)` | Renders audible tracks and master gain to a peak-protected stereo 24-bit WAV at 44.1 kHz. Returns the output `Path`. Requires at least one audible track. |
+| `render_track(track, output, cancel_event=None)` | Renders the individual track with its own effects and gain, irrespective of mute or solo. Returns the output `Path`. |
+| `export_stems(project, parent, cancel_event=None)` | Creates a uniquely named folder under an existing parent and exports every track separately; returns the folder `Path`. |
+
+The project-level export functions reject destinations inside the raw audio
+folder. A render writes intermediates in a temporary directory and publishes
+the resulting WAV only after successful completion. Peak protection attenuates
+the complete render only if its sample peak exceeds 0.95. Cancel events raise
+`music_video.OperationCancelled`; failed extractions and stem exports remove
+their partial directories. Demucs first use may access its model repository.
+
+### Example — remix an existing WAV
+
+```python
+from dataclasses import replace
+from pathlib import Path
+from modules.audio_post_processing import (
+    TrackSettings, create_project, separate_project, render_mix, export_stems,
+)
+
+project = create_project("demo.wav", Path("."))
+project = separate_project(project, "htdemucs")
+vocals = project.tracks[0]
+project.tracks[0] = replace(vocals, settings=TrackSettings(
+    gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True
+))
+project.master_gain = -2
+project.save()
+render_mix(project, project.root / "remix.wav")
+export_stems(project, project.root)
+```
+
+### Qt integration
+
+[modules/audio_post_processing_gui.py](../modules/audio_post_processing_gui.py)
+defines `AudioWorker(operation, parent=None)`, a QThread whose operation
+receives a cancel event. `succeeded(object)` returns the operation result and
+`failed(str)` reports errors; `cancel()` sets the event. The
+`AudioPostProcessingWindow()` coordinates project import, mixer controls,
+workers and QMediaPlayer for local audio previews. Its `closeEvent(event)`
+requests cancellation for a pending job and checks for unsaved project edits.
+`main()` starts the desktop application.
+
+The [Audio Post-Processing user manual](venice-ai-audio-post-processing-user-manual.md)
+covers the complete interactive workflow. The regression tests use synthetic
+WAV fixtures and mocked Demucs output, with actual FFmpeg filtering, mixing and
+export.
