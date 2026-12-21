@@ -23,6 +23,7 @@ Programmer reference for the shared Python modules
 - [15. Venice songwriting](#15-venice-songwriting)
 - [16. Qt themes](#16-qt-themes)
 - [17. Integration, testing and maintenance](#17-integration-testing-and-maintenance)
+- [18. Audio post-processing](#18-audio-post-processing)
 
 ## 1. Development environment
 
@@ -36,7 +37,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Install FFmpeg and FFprobe for video, subtitles, and audio duration probing. FFmpeg must include the libass subtitles filter for caption rendering. Demucs and faster-whisper support local vocal separation and transcription, and their first use may download model weights. PySide6 provides the desktop interfaces. Requests, Pillow, Beautiful Soup and Markdown handle Venice API calls, image data and text extraction. Suno connectivity uses the MCP client, httpx2 and Pydantic.
+Install FFmpeg and FFprobe for video, subtitles, and audio duration probing. FFmpeg must include the libass subtitles filter for caption rendering. Demucs and faster-whisper support local stem separation and transcription, and their first use may download model weights. PySide6 provides the desktop interfaces. Requests, Pillow, Beautiful Soup and Markdown handle Venice API calls, image data and text extraction. Suno connectivity uses the MCP client, httpx2 and Pydantic.
 
 Run Python from the repository root so that `modules` is importable. Use the normal Python import statements in this manual, including when developing a separate command-line script.
 
@@ -88,6 +89,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
 | Suno Library CLI | [suno-library.py](../suno-library.py) | `suno_mcp`, SQLite, CSV, JSON. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
+| Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_timeline`, `audio_timeline_gui`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
 | Text to Speech | [venice-ai-tts.py](../venice-ai-tts.py) | `tts` and `html_text_extractor`. |
 | Model Listing Helper | [list-models.py](../list-models.py) | Queries Venice models and prints metadata matching Wan 2.7. |
@@ -1492,3 +1494,162 @@ with patch("modules.image_edit.requests.post",
 When a shared module changes, update its API signatures, option defaults, record structure, side effects and relevant examples in this manual. Prefer using the existing helpers from the appropriate module when integrating a new tool. Keep module docstrings and public class and function docstrings in sync so `pydoc` remains useful alongside this manual.
 
 For interactive operation, refer to the [repository README](../README.md) and the individual desktop user manuals in this directory.
+
+
+## 18. Audio post-processing
+
+[modules/audio_post_processing.py](../modules/audio_post_processing.py) provides
+the local, non-destructive multirecording mixing pipeline for recorded and generated
+audio. The shared `music_video.run_cancellable` helper executes both Demucs and
+FFmpeg. NumPy scans the mixed floating-point PCM in bounded chunks to identify
+the peak before conversion to a 24-bit WAV.
+
+### Models and settings
+
+- `STEM_MODELS` maps Demucs model names to the expected lowercase stems. The
+  four-stem `htdemucs` model estimates vocals, drums, bass and other; the six-stem
+  `htdemucs_6s` model also estimates guitar and piano.
+- `SAMPLE_RATE` is 44100 Hz and `MAX_PEAK` is 0.95 of full scale.
+- `TrackSettings(gain=0, pan=0, mute=False, solo=False, noise_reduction=0,
+  low_eq=0, mid_eq=0, high_eq=0, highpass=0, lowpass=22050, compression=False)`
+  is an immutable, validated set of effects. Gain is −60 to +24 dB, pan is −100
+  (left) to +100 (right), noise reduction is 0–30 dB, and EQ gains are −18 to
+  +18 dB. Cutoffs are in Hz. High-pass 0 and low-pass 22050 bypass those filters.
+- `AudioTrack(name, path, settings=TrackSettings(), recording_id="original")` describes an immutable
+  source track, with a `Path` pointing to the WAV and a recording association. Use
+  `dataclasses.replace(track, settings=...)` to update controls.
+- `AudioRecording(id, name, path, model=None, original_path=None)` identifies a
+  copied recording, optional original-format file and its current Demucs model.
+  Its `lane_name` is the stable source lane name and `stem_name(stem)` returns
+  the recording-qualified stem name (`Original` and unqualified primary stem
+  names remain compatible with older projects).
+- `AudioProject(root, source, tracks, model="htdemucs", master_gain=0, timeline=AudioTimeline(), recordings=[])` contains
+  the project folder, primary WAV, recordings, mixer tracks, timeline history and master gain (−60 to
+  +24 dB). Its `project_file` property returns `root / "project.json"`.
+  `source_frames` returns the primary recording duration in 44.1 kHz frames.
+  `recording_list` returns every retained recording, including undone imports.
+  `recording(recording_id)` looks up a recording. `active_recordings` and
+  `mixer_tracks` return currently applied recordings and their mixer lanes.
+  `timeline_tracks` includes grouped source references and active mixer lanes.
+  `save()` atomically writes version 3 JSON with relative paths, recording
+  associations, mixer settings and timeline history. `AudioProject.load(project_file)`
+  accepts versions 1, 2 and 3, deriving the primary recording for old projects.
+  Referenced audio files must exist within the project directory.
+
+### Non-destructive timeline
+
+[modules/audio_timeline.py](../modules/audio_timeline.py) defines the edit model
+and disk-backed waveform preparation. All time ranges are integer frames at
+`SAMPLE_RATE` and use an inclusive start and exclusive end. A
+`TimelineEdit(kind, start, end, track=None, recording=None, origin=None)` is
+an immutable operation with optional track-name or recording-ID scope. Editing
+kinds are `silence`, `split` (equal start and end), `cut` (all tracks only),
+`trim`, `fade_in` and `fade_out`. Global cut and trim change the shared
+timeline duration. Scoped trim silences the samples outside the selection.
+Placement kinds `import` and `move` identify the recording and its destination
+span. `move` also carries the previous start frame in `origin`. Placement
+can extend the shared timeline. A recording import enters the history at the
+time of the operation, so earlier edits do not process the newly imported file.
+
+`AudioTimeline(edits=(), cursor=0)` stores the immutable operation sequence
+and the applied-operation count. `active` returns the applied prefix.
+`append(edit, source_frames)` validates the operation, returns a new history
+and discards superseded redo entries. `undo()` and `redo()` return histories
+with adjusted cursors. `length(source_frames)` returns the edited duration,
+`validate(source_frames)` validates the complete history, and
+`split_points(name, source_frames, recording="original")` returns current split and placement boundaries
+for a track. `changes_audio(name, recording="original")` reports whether an active edit
+affects that lane's samples or timeline. `recording_bounds(recording, source_frames)`
+returns the surviving recording's current span or None for an unapplied import.
+`move_recording(recording, position, source_frames)` returns a history with
+that recording and its stems moved to the requested frame. The project JSON stores the history and cursor under
+`timeline`.
+
+`source_frame_count(path)` probes source duration.
+`materialize_audio(source, output, timeline, name, source_frames,
+cancel_event=None, filters=None, *, recording="original")` decodes stereo floating-point PCM,
+applies optional FFmpeg filters before edits, and writes the edited PCM in
+the scratch file at `output`. `waveform_data(path, cancel_event=None,
+block_size=256)` produces a `WaveformData` object with a file-backed stereo
+PCM source, frame count and independent left and right peak envelopes.
+Its `view(start, end, target=1500, *, channel=None)`
+returns NumPy arrays of seconds and peak amplitudes for the requested frame
+range, sampling the PCM at fine zoom levels. Choose channel 0 (left), 1
+(right), or None for a combined envelope.
+
+### Processing functions
+
+| Function | Result and behavior |
+| --- | --- |
+| `create_project(source, parent, cancel_event=None, *, additional_sources=())` | Creates a uniquely named project from one or more supported audio files, placed at zero. Saves JSON and returns an `AudioProject`. WAVs are copied and other supported formats are retained and decoded to a stereo WAV. |
+| `import_recordings(project, sources, position, cancel_event=None)` | Copies and imports a batch of audio files at an absolute 44.1 kHz timeline frame, saves atomically, and returns an updated project. Each import has a separate history operation. |
+| `separate_project(project, model, cancel_event=None, *, recording_id="original")` | Invokes local Demucs for the selected recording only, replaces its mixer lanes with the new stem set and returns a saved project. Other recording groups, history and matching mixer settings are retained. |
+| `active_tracks(tracks)` | Returns the tracks included in a mix. Solo restricts the mix to soloed tracks; mute takes precedence. |
+| `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, EQ, compression, gain and balance. |
+| `render_mix(project, output, cancel_event=None, *, frame_range=None)` | Renders audible edited tracks and master gain to a peak-protected stereo 24-bit WAV at 44.1 kHz. An optional frame range limits the output to a selection. Returns the output `Path`. Requires at least one audible track. |
+| `render_track(track, output, cancel_event=None, *, project=None, frame_range=None, enhancements=True)` | Renders the individual track irrespective of mute or solo. Pass the project to include its timeline, and optionally a frame range to export a selection. Set enhancements to False for the source reference. Returns the output `Path`. |
+| `export_stems(project, parent, cancel_event=None)` | Creates a uniquely named folder under an existing parent and exports every track separately; returns the folder `Path`. |
+| `build_waveforms(project, directory, cancel_event=None, *, previous=None)` | Returns the original frame count and a mapping of lane names to waveform data for the edited timeline. The caller owns the scratch directory and may supply previous data to reuse unchanged lanes. |
+
+The project-level export functions reject destinations inside the raw audio
+folder. A render writes intermediates in a temporary directory and publishes
+the resulting WAV only after successful completion. Peak protection attenuates
+the complete render only if its sample peak exceeds 0.95. Cancel events raise
+`music_video.OperationCancelled`; failed extractions and stem exports remove
+their partial directories. Demucs first use may access its model repository.
+
+### Example — remix an existing WAV
+
+```python
+from dataclasses import replace
+from pathlib import Path
+from modules.audio_post_processing import (
+    TrackSettings, create_project, import_recordings, separate_project, render_mix, export_stems,
+)
+from modules.audio_timeline import TimelineEdit, SAMPLE_RATE
+
+project = create_project("demo.wav", Path("."))
+project = separate_project(project, "htdemucs")
+vocals = project.tracks[0]
+project.tracks[0] = replace(vocals, settings=TrackSettings(
+    gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True
+))
+project.master_gain = -2
+project.timeline = project.timeline.append(
+    TimelineEdit("silence", 0, SAMPLE_RATE, "Vocals"), project.source_frames
+)
+project = import_recordings(project, ["backing.flac"], 2 * SAMPLE_RATE)
+backing = project.active_recordings[-1]
+project.timeline = project.timeline.move_recording(backing.id, 3 * SAMPLE_RATE, project.source_frames)
+project = separate_project(project, "htdemucs", recording_id=backing.id)
+project.save()
+render_mix(project, project.root / "remix.wav")
+export_stems(project, project.root)
+```
+
+### Qt integration
+
+[modules/audio_post_processing_gui.py](../modules/audio_post_processing_gui.py)
+defines `AudioWorker(operation, parent=None)`, a QThread whose operation
+receives a cancel event. `succeeded(object)` returns the operation result and
+`failed(str)` reports errors; `cancel()` sets the event. The
+`AudioPostProcessingWindow()` coordinates recording imports and placement, per-recording
+stem extraction, waveform workers, mixer controls, timeline edits and QMediaPlayer.
+The Project menu actions share the window's existing new, open and save handlers
+and their enabled states. Quit uses the window's normal close event. The Help
+menu opens the About dialog with the author credit.
+`AudioTimelineWidget(parent=None)` in
+[modules/audio_timeline_gui.py](../modules/audio_timeline_gui.py) uses PyQtGraph
+for grouped stereo waveforms, synchronized zoom, playhead and selection overlays. Its
+`set_waveforms(project, source_frames, data, visible_range=None)` displays
+the prepared lanes, while `set_cursor(frame)` and `set_selection(selection)`
+update the timeline. Signals report seeks, track selection and mute/solo,
+editing commands, undo/redo, and selection playback/export. The window's
+`closeEvent(event)`
+requests cancellation for a pending job and checks for unsaved project edits.
+`main()` starts the desktop application.
+
+The [Audio Post-Processing user manual](venice-ai-audio-post-processing-user-manual.md)
+covers the complete interactive workflow. The regression tests use synthetic
+WAV fixtures and mocked Demucs output, with actual FFmpeg filtering, mixing and
+export.
