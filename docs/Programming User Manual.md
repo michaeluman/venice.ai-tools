@@ -682,9 +682,10 @@ Source files [modules/character_editor.py](../modules/character_editor.py) and
 | `VIEWS` | Ordered mapping of `Front`, `Side` and `Back` to the three character image-path fields. |
 | `VIEW_DIRECTIONS` | Required angle instructions for each single-view generation. |
 | `character_project_paths(project_file)` | Validates a supported video, slideshow or Suno project document and returns its `ProjectPaths`. Video projects can have a separately recorded media root. |
-| `view_prompt(character, view)` | Combines the character name, description and authored generation prompt with the required angle, full-body composition and continuity instructions. |
+| `view_prompt(character, view, *, use_reference=None)` | Combines the character name, description and authored generation prompt with the required angle and full-body composition. When `use_reference=True`, includes reference-image continuity instructions for any angle. The default includes continuity instructions for side and back views. |
 | `generation_settings(model, aspect_ratio)` | Validates applicable model framing and returns the shared text-image generation settings, choosing the advertised default or first resolution tier when available. |
-| `generate_character_views(character, text_model, edit_model, api_key, *, aspect_ratio="9:16", existing=None, on_view=None)` | Returns a mapping of the three view names to validated `EditImage` objects. Generates a front view from text, then uses that same front image for both side and back edits. `existing` is an optional mapping of completed decoded images to reuse. `on_view(view, image)` is called after each newly completed request, so successful views can be retained if a later request fails. |
+| `generate_character_view(character, view, reference, edit_model, api_key, *, aspect_ratio="9:16")` | Generates one front, side or back view using the supplied `EditImage` or image path. Optional character text and the requested orientation enter the image-edit prompt. Returns the generated `EditImage`. |
+| `generate_character_views(character, text_model, edit_model, api_key, *, aspect_ratio="9:16", existing=None, on_view=None)` | Returns a mapping of the three view names to validated `EditImage` objects. Generates a front view from text, then uses that same front image for both side and back edits. `existing` is an optional mapping of completed decoded images to reuse. With an existing front reference, other views can be generated without a text model or identity text. `on_view(view, image)` is called after each newly completed request, so successful views can be retained if a later request fails. |
 
 `CharacterEditorWindow(project_file=None, global_library=CHARACTERS_PATH)` is a
 Qt window holding the current character library, selected original record,
@@ -694,6 +695,12 @@ the shared Qt palette (`"light"` or `"dark"`) and stores the selection in
 `VeniceAI/CharacterEditor` QSettings. `generated_view(str, object)` relays
 completed views to the GUI thread. `closeEvent(event)` resolves unsaved work
 and cleans up the temporary images after the request worker finishes.
+
+Each view's **Generate from Image…** button selects an image file or an
+available character view, loads a decoded snapshot and runs
+`generate_character_view()` through the shared `RequestWorker`. The returned
+image is staged only for the selected target view. The user can review and save
+the character draft after completion.
 
 `CharacterViewEditor(parent, view, path, api_key, model, on_accept)` extends
 `ImageEditorWindow` using the selected character view and the inherited image

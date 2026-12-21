@@ -128,8 +128,8 @@ and details before committing it to a larger production.
 selected image. Screenshot from the application's offline demonstration.*
 
 The **Character Editor** provides a dedicated workspace to establish a cast's
-visual identity. Describe each character, generate three turnaround views,
-and refine individual views using the Image Editor's revision workflow. Keep
+visual identity. Describe each character, generate three turnaround views from
+text or a reference image, and refine individual views using the Image Editor's revision workflow. Keep
 widely reusable characters in the shared global library or save characters
 within a particular project's own directory. The video and slideshow tools
 use the selected character's primary reference and description.
