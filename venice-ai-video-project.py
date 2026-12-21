@@ -154,9 +154,9 @@ def model_kind(model):
 
 
 def project_scene_prompt(overall_style, scene, characters, model_id, kind):
-    """Build the scene prompt, omitting character image tags in Image-to-video."""
+    """Build the scene prompt with image tags for reference-to-video models."""
     return build_scene_prompt(
-        overall_style, scene, characters, model_id, include_reference_images=kind != "image"
+        overall_style, scene, characters, model_id, include_reference_images=kind == "reference"
     )
 
 
@@ -806,7 +806,7 @@ class ProjectGenerationWorker(ProjectMediaWorker):
             return super().queue_video_segment(segment, output_path, {**payload, "prompt": prompt})
 
     def validate_pending_scenes(self, scenes, prompts):
-        """Validate the scenes still needing generation before any billed request."""
+        """Validate pending scenes and prepare their character reference paths before billing."""
         for scene in scenes:
             if not scene.prompt.strip():
                 raise ValueError(f"Enter a prompt for scene {scene.number}.")
@@ -814,21 +814,22 @@ class ProjectGenerationWorker(ProjectMediaWorker):
                 raise ValueError(f"The selected model does not support {scene.duration_seconds}-second scenes.")
             validate_project_video_prompt(self.video_option, prompts[scene.number], f"Scene {scene.number}")
         if self.is_image_to_video:
-            return
+            return {}
 
         selected_names = {name for scene in scenes for name in scene.character_names}
         selected = [character for character in self.characters if character.selection_key in selected_names]
-        images = {character.selection_key: character.image_path for character in selected if character.image_path}
-        for path in images.values():
-            if not Path(path).is_file():
-                raise FileNotFoundError(f"A character reference image is missing:\n{path}")
+        referenced = [character for character in selected if character.reference_views]
+        if self.model_kind_value != "reference":
+            if referenced:
+                self.progress.emit(0, "The text-to-video model uses character descriptions.")
+            return {}
+        images = {character.selection_key: character.reference_image() for character in referenced}
         limit = self.video_option.max_reference_images
-        if self.model_kind_value == "reference" and limit and any(
+        if limit and any(
             sum(name in images for name in set(scene.character_names)) > limit for scene in scenes
         ):
             raise ValueError(f"The selected model supports at most {limit} character images per scene.")
-        if self.model_kind_value == "text" and images:
-            self.progress.emit(0, "The text-to-video model uses character descriptions.")
+        return images
 
     def scan_reusable_scenes(self, prompts, image_clips):
         """Validate existing clips and find which scenes still need rendering."""
@@ -878,7 +879,6 @@ class ProjectGenerationWorker(ProjectMediaWorker):
             self.project_paths.clean_temporary()
             self.project_paths.create()
             self.verify_dependencies()
-            character_map = {character.selection_key: character for character in self.characters}
             prompts = {
                 scene.number: project_scene_prompt(
                     self.overall_style, scene, self.characters, self.video_model, self.model_kind_value
@@ -912,7 +912,7 @@ class ProjectGenerationWorker(ProjectMediaWorker):
             else:
                 segment_files, scenes_to_generate = self.scan_reusable_scenes(prompts, image_clips)
             self.check_cancelled()
-            self.validate_pending_scenes(scenes_to_generate, prompts)
+            character_references = self.validate_pending_scenes(scenes_to_generate, prompts)
             if self.project_file is not None:
                 save_project(self.project_file, self.project_data)
                 self.project_saved.emit(str(self.project_file))
@@ -952,15 +952,10 @@ class ProjectGenerationWorker(ProjectMediaWorker):
                         output_path = self.project_paths.scenes / f"{self.project_name}-scene-{scene.number}.mp4"
                     output_path.parent.mkdir(parents=True, exist_ok=True)
                     download_path = temp_dir / f"scene-{scene.number}.mp4"
-                selected = [
-                    character_map[name]
-                    for name in scene.character_names
-                    if name in character_map
-                ]
                 reference_paths = [
-                    Path(character.image_path)
-                    for character in selected
-                    if character.image_path
+                    character_references[name]
+                    for name in scene.character_names
+                    if name in character_references
                 ]
                 reference_urls = []
                 if self.model_kind_value == "reference":

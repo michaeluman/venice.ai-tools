@@ -2,7 +2,7 @@
 
 The Character Editor is a standalone workspace for reusable character designs.
 Create a name, description and visual generation prompt, generate a matching
-front, side and back view, and refine any of the three images using the existing
+front, side and back view from text or reference images, and refine any of the three images using the existing
 [Image Editor](venice-ai-image-edit-user-manual.md).
 
 ![Character Editor showing a project-local character with front, side and back views](../images/character-editor/01-turnaround.png)
@@ -75,7 +75,7 @@ Reload to review the newer version before editing it again.
 1. Choose **Refresh Venice Models** to retrieve the current text-to-image and
    image-editing model selections. The initial model IDs are `venice-sd35` and
    `firered-image-edit`.
-2. Choose the **Front image model**, the **Side / back edit model**, and an
+2. Choose the **Text-to-image model**, the **Image-to-image model**, and an
    **Aspect ratio** supported by the front model. A tall aspect ratio suits
    full-body character designs.
 3. Select **Generate All 3 Views**. The editor requests a front-facing
@@ -91,15 +91,39 @@ Reload to review the newer version before editing it again.
 A complete new turnaround uses one text-to-image request and two image-editing
 requests. If a subsequent request fails, the completed views are retained in
 the draft. Select **Generate Missing Views** to complete the set using the
-available front image. You can also use this feature on an older character
-with an existing single reference. Model availability and charges depend on
+available front image. When a front image is already available, the missing
+side and back views require only the image-to-image model and API key. You can
+also use this feature on an older character with an existing single reference.
+Model availability and charges depend on
 Venice's current offerings and your account.
 
-An existing single-image character appears in the **Front view** pane. This
-image is also the primary reference used by the video, slideshow and Image
-Generator applications.
+An existing single-image character appears in the **Front view** pane. When
+multiple views are available, the video, slideshow and Image Generator
+applications combine them into one reference sheet for reference-based generation.
 
-## 4. Import and edit individual views
+## 4. Generate, import and edit individual views
+
+Use **Generate from Image…** in any of the front, side or back panes to generate
+that angle from a reference image.
+
+1. Select a character or start a new one. Enter an optional description and
+   generation prompt to guide the reference-based generation.
+2. Choose the **Image-to-image model** and **Aspect ratio**. The selected ratio
+   is used when the model supports it.
+3. Select **Generate from Image…** beneath the view you want to create. Choose
+   any available view of the current character or **Image file…** to select a
+   PNG, JPEG or WebP reference. If the character has no images yet, the file
+   chooser opens directly.
+4. The editor sends the selected source image, character instructions and the
+   requested angle to Venice in one image-to-image request. The request runs in
+   the background. A successful result replaces the target view in the draft.
+   The other views remain available, and a failed request retains the target's
+   previous image.
+5. Review the result and select **Save Character** once the character has a name.
+
+For a completely image-based turnaround, generate the **Front view** from a
+reference file and then select **Generate Missing Views**. The front image
+serves as the reference for the two remaining angles.
 
 Each view has its own **Import…**, **Edit…** and **Clear** buttons. Import PNG,
 JPEG or WebP images to fill or replace the selected view. **Clear** removes the
@@ -158,6 +182,12 @@ directory.
 
 After saving, open the project's **Scenes & Characters** or **Slides** page and
 select **Reload** or **Reload Character Library**, respectively. Check the
-characters that should appear in the scene or slide. Their names, descriptions
-and primary images enter generation requests as appropriate for the chosen
-model. The side and back views remain in the library for inspection and editing.
+characters that should appear in the scene or slide. Reference-based generation
+automatically arranges each character's available front, side and back views
+from left to right on one image. The prompt identifies the sheet as views of the
+same character. Each character uses one reference-image slot, even with all
+three views. Single-view characters use their original image.
+
+The combined JPEG is generated locally in `images/.reference-sheets/` and reused
+until a source view changes. Edits to individual views therefore affect the next
+generation request. The separate images remain editable in the Character Editor.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -15,6 +16,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
+from PIL import Image, ImageOps
 from PySide6.QtCore import QLockFile
 
 from modules.music_video import ProjectPaths, resolve_project_path, run_cancellable, stored_project_path
@@ -28,7 +30,7 @@ SCENE_DURATION_TOLERANCE_SECONDS = 1.0
 
 @dataclass
 class Character:
-    """A reusable identity with a primary front reference and optional turnaround views."""
+    """A reusable identity with up to three views for reference-based generation."""
 
     name: str
     description: str = ""
@@ -56,6 +58,69 @@ class Character:
     def display_name(self):
         """Return a label that distinguishes private characters from shared characters."""
         return f"{self.name} (Project)" if self.scope == "project" else self.name
+
+    @property
+    def reference_views(self):
+        """Return the configured view names and paths in front, side, back order."""
+        return [(view, Path(path).expanduser()) for view, path in (
+            ("front", self.image_path), ("side", self.side_image_path), ("back", self.back_image_path),
+        ) if path]
+
+    @property
+    def reference_sheet_instruction(self):
+        """Describe a multi-view reference sheet for the generation prompt."""
+        views = self.reference_views
+        if len(views) < 2:
+            return ""
+        angles = ", ".join(view for view, _ in views)
+        return (f" The reference sheet shows one character from {angles}, left to right."
+                " Use the relevant view for identity and appearance in a single scene.")
+
+    def reference_image(self):
+        """Return one reference path, composing available views into a cached sheet when needed."""
+        views = self.reference_views
+        if not views:
+            return None
+        for view, path in views:
+            if not path.is_file():
+                raise FileNotFoundError(f"{self.name}: {view} reference image is missing:\n{path}")
+        if len(views) == 1:
+            return views[0][1].resolve()
+
+        # Address the derived image by its source contents so edits automatically invalidate it.
+        digest = hashlib.sha256(b"character-reference-sheet-v1")
+        sources = []
+        for view, path in views:
+            data = path.read_bytes()
+            digest.update(view.encode("ascii"))
+            digest.update(hashlib.sha256(data).digest())
+            sources.append(data)
+        cache = views[0][1].resolve().parent / ".reference-sheets"
+        sheet_path = cache / f"{digest.hexdigest()}.jpg"
+        if sheet_path.is_file():
+            return sheet_path
+
+        # Fit each complete view into an equal panel without cropping or stretching.
+        panel_width, panel_height, margin = 680, 1024, 12
+        sheet = Image.new("RGB", (panel_width * len(sources), panel_height), "#d9d9d9")
+        for index, data in enumerate(sources):
+            with Image.open(io.BytesIO(data)) as source:
+                image = ImageOps.contain(ImageOps.exif_transpose(source).convert("RGBA"),
+                                         (panel_width - 2 * margin, panel_height - 2 * margin))
+                x = index * panel_width + (panel_width - image.width) // 2
+                y = (panel_height - image.height) // 2
+                sheet.paste(image, (x, y), image)
+
+        cache.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=cache, suffix=".jpg", delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            try:
+                sheet.save(temporary, format="JPEG", quality=92, subsampling=0)
+                temporary.close()
+                temporary_path.replace(sheet_path)
+            finally:
+                temporary_path.unlink(missing_ok=True)
+        return sheet_path
 
 
 CHARACTER_IMAGE_FIELDS = ("image_path", "side_image_path", "back_image_path")
@@ -708,9 +773,10 @@ def build_scene_prompt(overall_style, scene, characters, model_id, *, include_re
             detail = character.name
             if character.description:
                 detail += ": " + character.description
-            if include_reference_images and character.image_path:
+            if include_reference_images and character.reference_views:
                 tag = f"<Image {image_index}>" if "seedance" in model_id.lower() else f"@Image{image_index}"
                 detail += f". Match identity and appearance to {tag}."
+                detail += character.reference_sheet_instruction
                 image_index += 1
             details.append(detail)
         lines.append("CHARACTER CONTINUITY:\n" + "\n".join(f"- {item}" for item in details))

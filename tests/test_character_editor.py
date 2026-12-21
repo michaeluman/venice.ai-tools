@@ -1,6 +1,7 @@
 """Exercise character turnaround generation, scoped storage and the desktop workflow offline."""
 
 import base64
+import importlib.util
 import io
 import json
 import shutil
@@ -15,7 +16,7 @@ from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from modules.character_editor import generate_character_views, character_project_paths
+from modules.character_editor import generate_character_view, generate_character_views, character_project_paths
 from modules.character_editor_gui import CharacterEditorWindow
 from modules.image_edit import EditImage, EditModel
 from modules.music_video import ProjectPaths
@@ -62,6 +63,24 @@ class CharacterEditorTests(unittest.TestCase):
             self.assertIn("Red coat", call.kwargs["json"]["prompt"])
             self.assertIn("Illustration", call.kwargs["json"]["prompt"])
 
+    def test_individual_views_use_image_to_image(self):
+        """Generate every viewing direction from the selected reference, even without identity text."""
+        character = Character("", generation_prompt="")
+        response = Mock(ok=True, headers={"content-type": "image/png"}, content=self.images[2].data)
+        with patch("modules.image_edit.requests.post", return_value=response) as post:
+            for view, angle, source in zip(("Front", "Side", "Back"),
+                                           ("front view", "side profile", "rear view"), self.images):
+                result = generate_character_view(character, view, source, self.edit_model, "test-key")
+                self.assertEqual(result, self.images[2])
+                call = post.call_args
+                self.assertTrue(call.args[0].endswith("/image/edit"))
+                payload = call.kwargs["json"]
+                self.assertEqual(base64.b64decode(payload["image"]), source.data)
+                self.assertEqual(payload["model"], self.edit_model.model_id)
+                self.assertEqual(payload["aspect_ratio"], "9:16")
+                self.assertIn(angle, payload["prompt"])
+                self.assertIn("Match the supplied reference image", payload["prompt"])
+
     def test_partial_completion_can_resume(self):
         """Keep the paid front and retry the missing views after an edit failure."""
         character = Character("Mara", "Red coat")
@@ -75,6 +94,16 @@ class CharacterEditorTests(unittest.TestCase):
               patch("modules.character_editor.edit_image", side_effect=self.images[1:])):
             result = generate_character_views(character, self.text_model, self.edit_model, "test-key", existing=completed)
             generate.assert_not_called()
+        self.assertEqual(list(result.values()), self.images)
+
+    def test_complete_turnaround_from_image_without_text(self):
+        """An existing front view can complete the turnaround using only the edit model."""
+        with (patch("modules.character_editor.generate_text_image") as generate,
+              patch("modules.character_editor.edit_image", side_effect=self.images[1:]) as edit):
+            result = generate_character_views(Character(""), None, self.edit_model, "test-key",
+                                              existing={"Front": self.images[0]})
+        generate.assert_not_called()
+        self.assertEqual([call.args[0] for call in edit.call_args_list], [self.images[0], self.images[0]])
         self.assertEqual(list(result.values()), self.images)
 
     def test_scoped_library_portability_and_prompt_resolution(self):
@@ -92,7 +121,18 @@ class CharacterEditorTests(unittest.TestCase):
         self.assertIn("Mara: Private", prompt)
         slide_prompt, refs = slide_inputs(project, Slide(prompt="Walk", character_names=["project:Mara"]), combined)
         self.assertIn("Private", slide_prompt)
-        self.assertEqual(refs, [Path(combined[1].image_path)])
+        sheet = combined[1].reference_image()
+        self.assertEqual(refs, [sheet])
+        self.assertIn("front, side, back, left to right", slide_prompt)
+        self.assertIn("front, side, back, left to right", prompt)
+        self.assertEqual(sheet.parent, project.paths.character_images / ".reference-sheets")
+        self.assertEqual(shared[0].reference_image(), Path(shared[0].image_path))
+        with Image.open(sheet) as image:
+            width, height = image.size
+            self.assertEqual(width, 2040)
+            for index, expected in enumerate(((0, 128, 0), (255, 0, 0), (0, 0, 255))):
+                pixel = image.getpixel((width * (2 * index + 1) // 6, height // 2))
+                self.assertTrue(all(abs(a - b) < 5 for a, b in zip(pixel, expected)))
         self.assertEqual(misplaced_project_assets(project.paths, project.file), {})
         records = json.loads(project.paths.character_library.read_text())
         self.assertTrue(all(records[0][field].startswith("images/") for field in ("image_path", "side_image_path", "back_image_path")))
@@ -102,6 +142,38 @@ class CharacterEditorTests(unittest.TestCase):
         self.assertEqual(local.generation_prompt, "Ink drawing")
         self.assertEqual(EditImage.from_file(local.back_image_path), self.images[2])
         self.assertEqual(character_project_paths(moved / project.file.name).root, moved)
+
+    def test_reference_sheet_refreshes_after_view_edit(self):
+        """Reuse the derived image until a source changes, and support incomplete turnarounds."""
+        front, side = [self.images[i].save(self.root / f"view-{i}.png") for i in range(2)]
+        character = Character("Mara", image_path=str(front), side_image_path=str(side))
+        first = character.reference_image()
+        self.assertEqual(first, character.reference_image())
+        self.images[2].save(side)
+        second = character.reference_image()
+        self.assertNotEqual(first, second)
+        self.assertTrue(second.is_file())
+        character.image_path = ""
+        self.assertEqual(character.reference_image(), side)
+        character.side_image_path = ""
+        self.assertIsNone(character.reference_image())
+
+    def test_image_generator_uses_turnaround_sheet(self):
+        """Selecting a character in Image Generator uses a single reference sheet."""
+        script = Path(__file__).resolve().parents[1] / "venice-ai-image.py"
+        spec = importlib.util.spec_from_file_location("reference_sheet_image_app", script)
+        app = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(app)
+        paths = [image.save(self.root / f"image-view-{index}.png") for index, image in enumerate(self.images)]
+        character = Character("Mara", "Red coat", str(paths[0]),
+                              side_image_path=str(paths[1]), back_image_path=str(paths[2]))
+        window = Mock()
+        window.reference_list.count.return_value = 1
+        window.reference_list.item.return_value.data.return_value = character
+        prompt, references = app.ImageGenerationWindow.edit_inputs(window, "Walk")
+        self.assertEqual(references, [character.reference_image()])
+        self.assertIn("Mara (reference image 1): Red coat", prompt)
+        self.assertIn("front, side, back, left to right", prompt)
 
     def test_single_character_updates_preserve_other_records_and_detect_conflicts(self):
         """Do not lose another editor's additions or overwrite a changed selected character."""
@@ -169,6 +241,79 @@ class CharacterEditorTests(unittest.TestCase):
         window.theme_actions["light"].trigger()
         app.processEvents()
         self.assertEqual(window.palette().color(QPalette.Window).name(), "#f0f0f0")
+        self.assertTrue(window.close())
+
+    def test_gui_generate_individual_reference_views(self):
+        """Generate from a file and existing views, preserving other views and failed targets."""
+        app = QApplication.instance() or QApplication([])
+        settings = QSettings(str(self.root / "settings.ini"), QSettings.IniFormat)
+        reference_file = self.images[0].save(self.root / "reference.png")
+        with (patch("modules.character_editor_gui.get_venice_api_key", return_value="test-key"),
+              patch("modules.character_editor_gui.QSettings", return_value=settings)):
+            window = CharacterEditorWindow(global_library=self.global_file)
+        window.show()
+        window.new_button.click()
+        window.text_model.setCurrentText("")
+        self.assertTrue(window.view_actions["Front"][3].isEnabled())
+        self.assertFalse(window.generate_button.isEnabled())
+
+        def wait_for_request():
+            for _ in range(200):
+                app.processEvents()
+                if window.worker is None:
+                    break
+                QTest.qWait(10)
+            self.assertIsNone(window.worker)
+
+        with (patch("modules.character_editor_gui.QFileDialog.getOpenFileName", return_value=(str(reference_file), "")),
+              patch("modules.character_editor.edit_image", return_value=self.images[1]) as edit):
+            window.view_actions["Front"][3].click()
+            self.assertFalse(window.view_actions["Side"][3].isEnabled())
+            wait_for_request()
+            self.assertEqual(edit.call_args.args[0], self.images[0])
+            self.assertIn("front view", edit.call_args.args[1])
+        self.assertEqual(EditImage.from_file(window.paths["Front"]), self.images[1])
+        front_path = window.paths["Front"]
+        self.assertTrue(window.complete_button.isEnabled())
+
+        with (patch("modules.character_editor_gui.QInputDialog.getItem", return_value=("Front view", True)),
+              patch("modules.character_editor.edit_image", return_value=self.images[2]) as edit):
+            window.view_actions["Side"][3].click()
+            wait_for_request()
+            self.assertEqual(edit.call_args.args[0], self.images[1])
+        self.assertEqual(window.paths["Front"], front_path)
+        side_path = window.paths["Side"]
+
+        with (patch("modules.character_editor_gui.QInputDialog.getItem", return_value=("Side view", True)),
+              patch("modules.character_editor.edit_image", return_value=self.images[0]) as edit):
+            window.view_actions["Back"][3].click()
+            wait_for_request()
+            self.assertEqual(edit.call_args.args[0], self.images[2])
+        self.assertEqual(window.paths["Front"], front_path)
+        self.assertEqual(window.paths["Side"], side_path)
+        self.assertEqual(EditImage.from_file(window.paths["Back"]), self.images[0])
+        previous = dict(window.paths)
+
+        with (patch("modules.character_editor_gui.QInputDialog.getItem", return_value=("Back view", True)),
+              patch("modules.character_editor.edit_image", side_effect=RuntimeError("offline")),
+              patch("modules.character_editor_gui.QMessageBox.warning")):
+            window.view_actions["Front"][3].click()
+            wait_for_request()
+        self.assertEqual(window.paths, previous)
+
+        with (patch("modules.character_editor_gui.QInputDialog.getItem", return_value=("Back view", True)),
+              patch("modules.character_editor.edit_image", return_value=self.images[2])):
+            window.view_actions["Front"][3].click()
+            wait_for_request()
+        self.assertEqual(window.paths["Side"], previous["Side"])
+        self.assertEqual(window.paths["Back"], previous["Back"])
+        self.assertEqual(EditImage.from_file(window.paths["Front"]), self.images[2])
+        window.name_edit.setText("Reference character")
+        window.save_button.click()
+        saved, = load_characters(self.global_file)
+        self.assertEqual(EditImage.from_file(saved.image_path), self.images[2])
+        self.assertEqual(EditImage.from_file(saved.side_image_path), self.images[2])
+        self.assertEqual(EditImage.from_file(saved.back_image_path), self.images[0])
         self.assertTrue(window.close())
 
 

@@ -87,6 +87,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Generator | [venice-ai-video.py](../venice-ai-video.py) | `music_video` for cancellation and subprocess execution. The script contains the video-model, quote, generation and stitching worker used by the Project Builder. |
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
+| Suno Library CLI | [suno-library.py](../suno-library.py) | `suno_mcp`, SQLite, CSV, JSON. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
 | Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_timeline`, `audio_timeline_gui`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
@@ -651,10 +652,13 @@ This module manages global and project-local character descriptions and referenc
 
 ### Data classes
 
-`Character(name, description="", image_path="", generation_prompt="", side_image_path="", back_image_path="", scope="global")` is a mutable dataclass representing a reusable character identity. `image_path` is the primary reference and occupies the front view in the Character Editor. The side and back references and generation prompt are optional. `Character.from_dict(value)` restores the persisted fields and accepts legacy single-image records. `scope` is runtime metadata and is excluded from the library JSON.
+`Character(name, description="", image_path="", generation_prompt="", side_image_path="", back_image_path="", scope="global")` is a mutable dataclass representing a reusable character identity. `image_path` occupies the front view in the Character Editor. The side and back references and generation prompt are optional. `Character.from_dict(value)` restores the persisted fields and accepts legacy single-image records. `scope` is runtime metadata and is excluded from the library JSON.
 
 - `selection_key` is the legacy plain character name for global characters and `project:<name>` for project-local characters. The project builders store these keys in the existing `character_names` list.
 - `display_name` returns the plain name for global characters, or the name with a `(Project)` suffix for project-local characters.
+- `reference_views` returns configured `(view, Path)` pairs in front, side, back order.
+- `reference_sheet_instruction` returns a prompt instruction identifying the views of a single character when multiple views are configured, or an empty string for zero or one view.
+- `reference_image()` returns `None` for a description-only character, the original `Path` for a single view, or the path to a combined JPEG for multiple views. The sheet fits each view into an equal panel and is cached beside the source images under `.reference-sheets/` using the source contents. Missing configured images raise `FileNotFoundError`.
 - `CHARACTER_IMAGE_FIELDS` lists the three persisted reference-path attributes.
 
 `Scene(number, duration_seconds, prompt="", character_names=[])` is a mutable dataclass representing a numbered clip, duration, prompt and list of selection keys referring to the global and project-local libraries. Each instance owns its character-name list. `Scene.from_dict(value)` restores scene values and accepts missing optional fields.
@@ -683,9 +687,10 @@ Source files [modules/character_editor.py](../modules/character_editor.py) and
 | `VIEWS` | Ordered mapping of `Front`, `Side` and `Back` to the three character image-path fields. |
 | `VIEW_DIRECTIONS` | Required angle instructions for each single-view generation. |
 | `character_project_paths(project_file)` | Validates a supported video, slideshow or Suno project document and returns its `ProjectPaths`. Video projects can have a separately recorded media root. |
-| `view_prompt(character, view)` | Combines the character name, description and authored generation prompt with the required angle, full-body composition and continuity instructions. |
+| `view_prompt(character, view, *, use_reference=None)` | Combines the character name, description and authored generation prompt with the required angle and full-body composition. When `use_reference=True`, includes reference-image continuity instructions for any angle. The default includes continuity instructions for side and back views. |
 | `generation_settings(model, aspect_ratio)` | Validates applicable model framing and returns the shared text-image generation settings, choosing the advertised default or first resolution tier when available. |
-| `generate_character_views(character, text_model, edit_model, api_key, *, aspect_ratio="9:16", existing=None, on_view=None)` | Returns a mapping of the three view names to validated `EditImage` objects. Generates a front view from text, then uses that same front image for both side and back edits. `existing` is an optional mapping of completed decoded images to reuse. `on_view(view, image)` is called after each newly completed request, so successful views can be retained if a later request fails. |
+| `generate_character_view(character, view, reference, edit_model, api_key, *, aspect_ratio="9:16")` | Generates one front, side or back view using the supplied `EditImage` or image path. Optional character text and the requested orientation enter the image-edit prompt. Returns the generated `EditImage`. |
+| `generate_character_views(character, text_model, edit_model, api_key, *, aspect_ratio="9:16", existing=None, on_view=None)` | Returns a mapping of the three view names to validated `EditImage` objects. Generates a front view from text, then uses that same front image for both side and back edits. `existing` is an optional mapping of completed decoded images to reuse. With an existing front reference, other views can be generated without a text model or identity text. `on_view(view, image)` is called after each newly completed request, so successful views can be retained if a later request fails. |
 
 `CharacterEditorWindow(project_file=None, global_library=CHARACTERS_PATH)` is a
 Qt window holding the current character library, selected original record,
@@ -695,6 +700,12 @@ the shared Qt palette (`"light"` or `"dark"`) and stores the selection in
 `VeniceAI/CharacterEditor` QSettings. `generated_view(str, object)` relays
 completed views to the GUI thread. `closeEvent(event)` resolves unsaved work
 and cleans up the temporary images after the request worker finishes.
+
+Each view's **Generate from Image…** button selects an image file or an
+available character view, loads a decoded snapshot and runs
+`generate_character_view()` through the shared `RequestWorker`. The returned
+image is staged only for the selected target view. The user can review and save
+the character draft after completion.
 
 `CharacterViewEditor(parent, view, path, api_key, model, on_accept)` extends
 `ImageEditorWindow` using the selected character view and the inherited image
@@ -744,7 +755,7 @@ cast = load_project_characters(paths)
 | `remap_project_assets(data, paths, project_file, moved)` | Returns a deep-copied project dictionary with known resource references updated after relocation. Preserves the document version. |
 | `organize_project_document(paths, project_file, data, destinations)` | Validates user-selected relocations, installs destination copies or links without filename collisions, saves updated references and removes the originals after successful publication. Returns `(updated_data, moved_mapping, remaining_originals)`. |
 | `create_project_document(paths, project_file, data, *, organize_assets=False)` | Creates the resource layout and installs selected audio, starting image and title image into the project. Can organize recognized loose files. Publishes the initial JSON exclusively, updating the supplied dictionary's owned resource paths. Returns the list of originals that could not be removed after organization. |
-| `build_scene_prompt(overall_style, scene, characters, model_id, *, include_reference_images=True)` | Builds a scene prompt combining style, selected character descriptions resolved by selection key, scene number/duration, instructions and optional primary-image tags. Uses Seedance-style tags for Seedance model IDs and other reference tags for other models. |
+| `build_scene_prompt(overall_style, scene, characters, model_id, *, include_reference_images=True)` | Builds a scene prompt combining style, selected character descriptions resolved by selection key, scene number/duration, instructions and optional reference-image tags. Identifies multi-view sheets as views of one character. Uses Seedance-style tags for Seedance model IDs and other reference tags for other models. |
 | `save_project(path, payload)` | Writes a JSON payload using an adjacent temporary file and replaces the project document. Creates parent directories. |
 
 The organization APIs accept mappings of source `Path` objects to ordinary media destinations within `ProjectPaths.resource_directories`. The private character library directory and its image folder are excluded from the organizer. Existing destination names are preserved by allocating suffixed filenames. Organization verifies the saved project has not changed before updating it and publishes the new references before removing originals.
@@ -1041,7 +1052,7 @@ The slideshow module manages soundtrack-driven presentations in which every slid
 | `timeline_frames(slides, seconds)` | Returns a list of frame counts totaling the soundtrack length rounded up to whole frames. The last slide is extended or shortened as needed. |
 | `frame_size(settings, image=False)` | Returns `(width, height)` for the selected canvas. For image generation it accepts positive integer aspect ratios and uses a 1,024-pixel long edge rounded to multiples of 64. Video dimensions follow the configured resolution and aspect ratio. |
 | `fetch_image_models(api_key)` | Discovers text-to-image models and edit models, returning `(text_models, edit_models)` lists. |
-| `slide_inputs(project, slide, characters)` | Returns `(prompt, references)` using overall style, selected character descriptions resolved by selection key, and ordered, deduplicated primary reference image paths. Validates reference mode and nonempty instructions. |
+| `slide_inputs(project, slide, characters)` | Returns `(prompt, references)` using overall style, selected character descriptions resolved by selection key, and ordered, deduplicated paths to single images or combined reference sheets. Validates reference mode and nonempty instructions. |
 | `image_plan(project, slide, characters)` | Returns `(destination, prompt, references)`. For a manual image it returns the existing path, empty prompt and empty reference list. Generated stills use a signature-based filename for cache reuse. |
 | `title_plan(project)` | Returns the equivalent plan for the existing or generated title still, or `None` when the title is disabled. |
 | `usable_image(path)` | Returns whether a still can be loaded and decoded. |
@@ -1184,6 +1195,8 @@ The module also provides command-line discovery.
 python -m modules.suno_mcp
 python -m modules.suno_mcp --no-browser
 ```
+
+The read-only Suno Library CLI (`suno-library.py`) also uses `connect_suno(manual=args.no_browser)` without supplying an alternate browser or token storage. It discovers tool schemas and calls only `library-list`, `library-search`, or `audio-retrieve`. The `SunoClient.songs()` method enumerates cursor pages and deduplicates track IDs; `detail()` retrieves a single track. The CLI stores its local catalog separately from the shared OAuth credential file. See the [Suno Library CLI manual](suno-library-user-manual.md).
 
 The user responds to Suno's authorization and consent screen when required. Keep the MCP session inside the async context manager. The GUI application uses cancellation events and background workers to manage account connectivity. See the [Suno OAuth setup guide](suno-oauth-setup.md) for additional setup details.
 

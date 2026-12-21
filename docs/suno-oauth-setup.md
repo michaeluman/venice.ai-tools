@@ -88,6 +88,20 @@ The utility also lists the tool names.
 
 You can press **Ctrl+C** in the terminal to stop a pending authorization.
 
+### Use the shared authorization with the library CLI
+
+```bash
+python suno-library.py login
+python suno-library.py list
+```
+
+The CLI uses the same stored Chrome profile, credential file and callback port
+as the Music Project GUI. `python suno-library.py --no-browser login` uses
+the same manual redirect workflow below. Changing the browser profile does not
+replace an already authorized account. `python suno-library.py logout` removes
+the local grant for both programs; it does not revoke the Suno-side grant or
+delete the local catalog. See the [library CLI manual](suno-library-user-manual.md).
+
 ## 4. Authorize using a browser on another computer
 
 Use this method when running the application on a remote Linux computer through

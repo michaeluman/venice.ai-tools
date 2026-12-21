@@ -40,6 +40,8 @@ ready to review and share.
    portraits, and title artwork with Venice. Use the Character Editor to
    generate front, side and back views of recurring subjects, save character
    descriptions, and refine the art through successive prompt-driven edits.
+   Reference-based generation combines the available views into one image per
+   character so the model can see the character from several angles.
 5. **Build the visual production.** Import the chosen soundtrack into the Video
    Project Builder or Music Slideshow. Both can prepare a timeline that covers
    the song, giving the creator a framework for introducing scenes, characters,
@@ -84,6 +86,8 @@ Demucs may download weights at first use.
 ## Two ways to bring music to the screen
 
 ### Cinematic music videos
+
+The **Suno Library CLI** can search and export the completed-song catalog, retrieve lyrics, and retain a local searchable SQLite catalog using the Music Project's existing OAuth authorization and browser preference.
 
 The **Video Project Builder** gives creators scene-by-scene control over a
 long-form visual production. Establish an overall visual style, write the action
@@ -154,11 +158,12 @@ and details before committing it to a larger production.
 selected image. Screenshot from the application's offline demonstration.*
 
 The **Character Editor** provides a dedicated workspace to establish a cast's
-visual identity. Describe each character, generate three turnaround views,
-and refine individual views using the Image Editor's revision workflow. Keep
+visual identity. Describe each character, generate three turnaround views from
+text or a reference image, and refine individual views using the Image Editor's revision workflow. Keep
 widely reusable characters in the shared global library or save characters
 within a particular project's own directory. The video and slideshow tools
-use the selected character's primary reference and description.
+use the selected character's description and available views, combining multiple
+views into one reference sheet for reference-based generation.
 
 ![Character Editor showing the front, side and back views of a character](../images/character-editor/01-turnaround.png)
 
@@ -252,6 +257,7 @@ project.
 
 [Installation and tool guide](../README.md) ·
 [Suno Music Project manual](suno-ai-music-project-user-manual.md) ·
+[Suno Library CLI manual](suno-library-user-manual.md) ·
 [Audio Post-Processing manual](venice-ai-audio-post-processing-user-manual.md) ·
 [Video Project Builder manual](venice-ai-video-project-user-manual.md) ·
 [Image Editor manual](venice-ai-image-edit-user-manual.md) ·

@@ -12,11 +12,11 @@ from PySide6.QtCore import QSettings, QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit,
+    QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 
-from modules.character_editor import VIEWS, character_project_paths, generate_character_views
+from modules.character_editor import VIEWS, character_project_paths, generate_character_view, generate_character_views
 from modules.image_edit import EditImage, EditModel
 from modules.image_edit_gui import IMAGE_FILTER, ImageEditorWindow, ImagePreview, RequestWorker
 from modules.qt_window import fit_window_to_available_screen
@@ -162,8 +162,8 @@ class CharacterEditorWindow(QMainWindow):
         self.api_key_edit.textChanged.connect(self._update_controls)
         options = QFormLayout()
         options.addRow("API key", self.api_key_edit)
-        options.addRow("Front image model", self.text_model)
-        options.addRow("Side / back edit model", self.edit_model)
+        options.addRow("Text-to-image model", self.text_model)
+        options.addRow("Image-to-image model", self.edit_model)
         model_actions = QHBoxLayout()
         model_actions.addWidget(QLabel("Aspect ratio"))
         model_actions.addWidget(self.aspect)
@@ -190,7 +190,11 @@ class CharacterEditorWindow(QMainWindow):
                 button.clicked.connect(partial(callback, view))
                 actions.addWidget(button)
                 buttons.append(button)
-            self.view_actions[view] = buttons
+            reference_button = QPushButton("Generate from Image…")
+            reference_button.setToolTip(f"Generate the {view.lower()} view from an existing view or image file.")
+            reference_button.clicked.connect(partial(self._generate_from_image, view))
+            layout.addWidget(reference_button)
+            self.view_actions[view] = [*buttons, reference_button]
             layout.addLayout(actions)
             view_layout.addWidget(group, 1)
 
@@ -423,6 +427,42 @@ class CharacterEditorWindow(QMainWindow):
         self._preview(view)
         self._update_controls()
 
+    def _choose_reference_path(self, view):
+        other_views = [source for source in VIEWS if source != view]
+        sources = {f"{source} view": self.paths[source] for source in (*other_views, view)
+                   if not self.previews[source].source.isNull()}
+        if sources:
+            reference, accepted = QInputDialog.getItem(
+                self, f"Generate {view} View from Image", "Reference image",
+                [*sources, "Image file…"], 0, False,
+            )
+            if not accepted:
+                return ""
+            if reference in sources:
+                return sources[reference]
+        filename, _ = QFileDialog.getOpenFileName(self, f"Choose Reference for {view} View", "", IMAGE_FILTER)
+        return filename
+
+    def _generate_from_image(self, view):
+        path = self._choose_reference_path(view)
+        if not path:
+            return
+        try:
+            reference = EditImage.from_file(path)
+            reference.validate_input()
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Reference image", str(exc))
+            return
+        operation = partial(generate_character_view, self._draft(), view, reference,
+                            self._model(self.edit_model, EditModel), self.api_key_edit.text().strip(),
+                            aspect_ratio=self.aspect.currentText())
+        self._start_request(operation, partial(self._single_view_finished, view),
+                            f"Generating {view.lower()} view from reference image…")
+
+    def _single_view_finished(self, view, image):
+        if self._accept_view(view, image):
+            self.statusBar().showMessage(f"{view} view generated. Review the image and Save Character.")
+
     def _edit_view(self, view):
         try:
             EditImage.from_file(self.paths[view]).validate_input()
@@ -439,7 +479,7 @@ class CharacterEditorWindow(QMainWindow):
         try:
             self._stage_image(view, image)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Save edited view", str(exc))
+            QMessageBox.warning(self, "Store character view", str(exc))
             return False
         return True
 
@@ -552,16 +592,20 @@ class CharacterEditorWindow(QMainWindow):
         self.save_button.setEnabled(active and bool(self.name_edit.text().strip()))
         has_key = bool(self.api_key_edit.text().strip())
         self.refresh_models_button.setEnabled(ready and has_key)
-        can_generate = (active and has_key and bool(self.name_edit.text().strip())
-                        and bool(self.description_edit.toPlainText().strip() or self.prompt_edit.toPlainText().strip())
-                        and bool(self.text_model.currentText().strip()) and bool(self.edit_model.currentText().strip()))
-        self.generate_button.setEnabled(can_generate)
-        missing = any(self.previews[view].source.isNull() for view in VIEWS)
-        self.complete_button.setEnabled(can_generate and missing)
-        for view, (import_button, edit_button, clear_button) in self.view_actions.items():
+        can_generate_from_text = (active and has_key and bool(self.name_edit.text().strip())
+                                  and bool(self.description_edit.toPlainText().strip() or self.prompt_edit.toPlainText().strip())
+                                  and bool(self.text_model.currentText().strip()))
+        can_generate_from_image = active and has_key and bool(self.edit_model.currentText().strip())
+        self.generate_button.setEnabled(can_generate_from_text and can_generate_from_image)
+        missing = {view for view in VIEWS if self.previews[view].source.isNull()}
+        self.complete_button.setEnabled(active and has_key and bool(missing)
+                                        and ("Front" not in missing or can_generate_from_text)
+                                        and (not missing.intersection(("Side", "Back")) or can_generate_from_image))
+        for view, (import_button, edit_button, clear_button, reference_button) in self.view_actions.items():
             import_button.setEnabled(active)
             edit_button.setEnabled(active and not self.previews[view].source.isNull())
             clear_button.setEnabled(active and bool(self.paths[view]))
+            reference_button.setEnabled(can_generate_from_image)
 
     def closeEvent(self, event):
         """Allow closing after generation and unsaved changes have been resolved."""
