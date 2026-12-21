@@ -76,7 +76,8 @@ three-band EQ, frequency cutoffs and compression. Preview the selected track,
 compare a rendered mix against the original, and export a peak-protected WAV
 or individual enhanced stems for further production. The application keeps the
 original and extracted audio in the project, with edit history and mixer
-settings stored separately. Processing requires FFmpeg and the shared Python environment, and
+settings stored separately. The Project menu provides the new, open, save and
+quit commands. Processing requires FFmpeg and the shared Python environment, and
 Demucs may download weights at first use.
 
 ![Audio Post-Processing timeline with synchronized source and stem waveforms](../images/audio-post-processing/timeline.png)

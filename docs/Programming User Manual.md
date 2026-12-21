@@ -1635,6 +1635,9 @@ receives a cancel event. `succeeded(object)` returns the operation result and
 `failed(str)` reports errors; `cancel()` sets the event. The
 `AudioPostProcessingWindow()` coordinates recording imports and placement, per-recording
 stem extraction, waveform workers, mixer controls, timeline edits and QMediaPlayer.
+The Project menu actions share the window's existing new, open and save handlers
+and their enabled states. Quit uses the window's normal close event. The Help
+menu opens the About dialog with the author credit.
 `AudioTimelineWidget(parent=None)` in
 [modules/audio_timeline_gui.py](../modules/audio_timeline_gui.py) uses PyQtGraph
 for grouped stereo waveforms, synchronized zoom, playhead and selection overlays. Its

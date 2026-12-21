@@ -398,13 +398,15 @@ Start the application:
 python venice-ai-audio-post-processing.py
 ```
 
-1. Select **New from audio…**, choose one or more recordings, and select a destination parent folder for a portable audio project. Use **Import audio tracks…** to add more files.
+1. Select **Project → New Project…** or **New from audio…**, choose one or more recordings, and select a destination parent folder for a portable audio project. Use **Import audio tracks…** to add more files.
 2. Choose a recording, use **Position…** or **Move to playhead** to arrange it, then choose a four- or six-stem Demucs model and **Extract stems** to separate that recording if desired.
 3. In **Timeline**, click to seek or drag to select a time range on the synchronized left and right waveforms. Choose the playback target and **Play selection**, with optional looping.
 4. Select an edit scope and use **Split**, **Silence**, **Ripple cut**, **Trim**, or fades. Undo and redo timeline edits, and export just the selected audio if desired.
 5. In **Mixer**, adjust gain, balance, mute and solo for each track, and apply noise reduction, bass/presence/treble EQ, frequency filters, and compression.
 6. Select **Render & play mix** to audition your changes, or use **Play recording source** to hear the selected source reference.
-7. Use **Save project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio.
+7. Use **Project → Save Project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio. The Project menu also provides **Open Project…** and **Quit**.
+
+Select **Help → About Audio Post-Processing…** for the application information and author credit.
 
 All audio processing is local. The shared requirements include PyQtGraph for the timeline. A first separation may download model weights. The six-stem model adds guitar and piano to vocals, drums, bass and other, and separation quality varies with the recording. Timeline edits are non-destructive and saved with their undo and redo history. Outputs are stereo 44.1 kHz, 24-bit WAV with peak protection. See the [Audio Post-Processing user manual](docs/venice-ai-audio-post-processing-user-manual.md) for control details, project storage and troubleshooting.
 

@@ -104,6 +104,7 @@ class AudioPostProcessingWindow(QMainWindow):
         self._refresh_controls()
 
     def _build_ui(self):
+        self._build_menus()
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
@@ -295,13 +296,39 @@ class AudioPostProcessingWindow(QMainWindow):
         export_bar.addWidget(self.export_mix_button)
         layout.addLayout(export_bar)
 
+    def _build_menus(self):
+        project_menu = self.menuBar().addMenu("&Project")
+        self.new_action = project_menu.addAction("&New Project…")
+        self.new_action.setShortcut(QKeySequence.New)
+        self.new_action.triggered.connect(self._new_project)
+        self.open_action = project_menu.addAction("&Open Project…")
+        self.open_action.setShortcut(QKeySequence.Open)
+        self.open_action.triggered.connect(self._open_project)
+        self.save_action = project_menu.addAction("&Save Project")
+        self.save_action.setShortcut(QKeySequence.Save)
+        self.save_action.triggered.connect(self._save_project)
+        project_menu.addSeparator()
+        self.quit_action = project_menu.addAction("&Quit")
+        self.quit_action.setShortcut(QKeySequence("Ctrl+Q"))
+        self.quit_action.triggered.connect(self.close)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        self.about_action = help_menu.addAction("&About Audio Post-Processing…")
+        self.about_action.triggered.connect(self._show_about)
+
+    def _show_about(self):
+        QMessageBox.about(self, "About Audio Post-Processing",
+                          "<h3>Audio Post-Processing</h3>"
+                          "<p>Author: Michael Uman</p>"
+                          "<p>Local audio waveform editing, stem separation, mixing and enhancement.</p>")
+
     def _refresh_controls(self):
         idle = self.worker is None
         ready = self.project is not None and idle
-        for widget in (self.new_button, self.open_button):
+        for widget in (self.new_button, self.open_button, self.new_action, self.open_action):
             widget.setEnabled(idle)
-        for widget in (self.save_button, self.import_button, self.recording_combo, self.model_combo, self.separate_button,
-                       self.source_folder_button, self.table, self.master,
+        for widget in (self.save_button, self.save_action, self.import_button, self.recording_combo,
+                       self.model_combo, self.separate_button, self.source_folder_button, self.table, self.master,
                        self.original_button, self.mix_button, self.export_stems_button,
                        self.export_mix_button):
             widget.setEnabled(ready)

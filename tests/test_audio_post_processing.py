@@ -313,6 +313,55 @@ class AudioProcessingTests(unittest.TestCase):
         self.assertIs(refreshed["Original"], data["Original"])
         self.assertNotEqual(refreshed["Bass"].path, data["Bass"].path)
 
+    def test_project_and_help_menu_actions(self):
+        """Menu commands share the project's existing save, open and quit behavior."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from modules.audio_post_processing_gui import AudioPostProcessingWindow
+
+        self.__class__.qt_app = QApplication.instance() or QApplication([])
+        window = AudioPostProcessingWindow()
+        window.show()
+        self.assertEqual([action.text() for action in window.menuBar().actions()], ["&Project", "&Help"])
+        self.assertFalse(window.save_action.isEnabled())
+        self.assertTrue(window.open_action.isEnabled())
+        with patch("modules.audio_post_processing_gui.QFileDialog.getOpenFileNames", return_value=([], "")) as new:
+            window.new_action.trigger()
+        new.assert_called_once()
+
+        with patch("modules.audio_post_processing_gui.QFileDialog.getOpenFileName",
+                   return_value=(str(self.project.project_file), "")):
+            window.open_action.trigger()
+        self.assertFalse(window.new_action.isEnabled())
+        self.assertFalse(window.open_action.isEnabled())
+        self.assertFalse(window.save_action.isEnabled())
+        for _ in range(500):
+            self.qt_app.processEvents()
+            if window.worker is None:
+                break
+            QTest.qWait(10)
+        self.assertIsNone(window.worker)
+        self.assertTrue(window.save_action.isEnabled())
+        self.assertEqual(window.project.project_file, self.project.project_file)
+        window.master.setValue(-6)
+        self.assertTrue(window.dirty)
+        window.save_action.trigger()
+        self.assertFalse(window.dirty)
+        self.assertEqual(AudioProject.load(self.project.project_file).master_gain, -6)
+
+        with patch("modules.audio_post_processing_gui.QMessageBox.about") as about:
+            window.about_action.trigger()
+        self.assertIn("Author: Michael Uman", about.call_args.args[2])
+
+        window.master.setValue(-3)
+        with patch("modules.audio_post_processing_gui.QMessageBox.question", return_value=QMessageBox.Cancel):
+            window.quit_action.trigger()
+        self.assertTrue(window.isVisible())
+        with patch("modules.audio_post_processing_gui.QMessageBox.question", return_value=QMessageBox.Discard):
+            window.quit_action.trigger()
+        self.assertFalse(window.isVisible())
+
     def test_import_after_cut_move_undo_and_stereo_channels(self):
         """New recordings enter the current timeline and move their edited audio independently."""
         quarter = SAMPLE_RATE // 4

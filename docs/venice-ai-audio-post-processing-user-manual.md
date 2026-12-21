@@ -29,7 +29,7 @@ can perform separation, although a compatible GPU can speed up the process.
 
 ## Create a project
 
-1. Select **New from audio…** and choose one or multiple audio files.
+1. Select **Project → New Project…** or **New from audio…** and choose one or multiple audio files.
 2. Choose the parent folder for the new project. The application creates a
    uniquely named folder and imports the recordings, initially positioned at
    zero seconds.
@@ -186,12 +186,18 @@ avoid sample clipping. Each individual stem export is peak-protected separately.
 
 ## Save and reopen
 
-Select **Save project** to write recording associations, mixer settings and
-timeline edit history to `project.json`. Use **Open project…** to reopen that
+Select **Project → Save Project** (`Ctrl+S`) or **Save project** to write
+recording associations, mixer settings and timeline edit history to `project.json`.
+Use **Project → Open Project…** (`Ctrl+O`) or **Open project…** to reopen that
 file. All recording assets, stem files and settings are retained in the same
 portable folder. Older single-recording projects can be opened directly, with
 their existing edits retained. Version 1 projects start with an empty edit
 history. Undo and redo history persists across project sessions.
+
+The Project menu also includes **New Project…** (`Ctrl+N`) and **Quit** (`Ctrl+Q`).
+The window prompts for unsaved changes when opening, creating or quitting a
+project. **Help → About Audio Post-Processing…** displays application information
+and credits Michael Uman as the author.
 
 Example project layout:
 
