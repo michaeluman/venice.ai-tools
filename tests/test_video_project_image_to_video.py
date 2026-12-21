@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 try:
     from PySide6.QtGui import QImage
 except ImportError:
@@ -67,6 +69,40 @@ class ImageToVideoProjectTests(unittest.TestCase):
                 worker.validate_pending_scenes([scene], {scene.number: "x" * 2501})
             model.constraints["prompt_character_limit"] = 3500
             self.assertEqual(worker.video_prompt_for_segment(segment), original)
+
+    def test_reference_model_uses_one_turnaround_sheet(self):
+        """A character's three views occupy one video model reference slot."""
+        script = Path(__file__).resolve().parents[1] / "venice-ai-video-project.py"
+        spec = importlib.util.spec_from_file_location("reference_sheet_project_app", script)
+        project = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(project)
+        model = project.video.VideoModelOption("seedance-reference-to-video", "Seedance",
+                                               durations=("5s",), max_reference_images=1)
+        with tempfile.TemporaryDirectory() as directory:
+            paths = project.ProjectPaths(Path(directory))
+            views = [Path(directory) / f"{view}.png" for view in ("front", "side", "back")]
+            for view, color in zip(views, ("red", "green", "blue")):
+                Image.new("RGB", (192, 320), color).save(view)
+            character = project.Character("Mara", "Red coat", str(views[0]),
+                                          side_image_path=str(views[1]), back_image_path=str(views[2]))
+            scene = project.Scene(1, 5, "Walk", ["Mara"])
+            prompt = project.project_scene_prompt("", scene, [character], model.model_id, "reference")
+            worker = project.ProjectGenerationWorker(
+                "unused", [scene], [character], "", paths, "Test", "", True, model, "reference", None, None,
+            )
+            self.addCleanup(worker.session.close)
+            references = worker.validate_pending_scenes([scene], {1: prompt})
+            self.assertEqual(references, {"Mara": character.reference_image()})
+            worker.reference_files = list(references.values())
+            urls = [worker.image_to_data_url(path) for path in worker.reference_files]
+            with patch.object(worker, "queue_video_segment") as queue:
+                worker.generate_video_segment(project.video.Segment(1, 5, prompt), paths.scenes / "scene.mp4",
+                                              reference_data_urls=urls)
+            payload = queue.call_args.args[2]
+            self.assertEqual(payload["reference_image_urls"], urls)
+            self.assertEqual(len(urls), 1)
+            self.assertIn("<Image 1>", payload["prompt"])
+            self.assertIn("front, side, back, left to right", payload["prompt"])
 
     def test_queue_retries_explicit_prompt_length_rejection(self):
         """Learn a stricter server limit even when the selected model omits it from its metadata."""

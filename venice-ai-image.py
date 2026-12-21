@@ -1272,7 +1272,9 @@ class ImageGenerationWindow(QMainWindow):
         )
         if accepted:
             character = next(character for character in characters if character.name == name)
-            self.add_reference_item(character.name, character, character.image_path or character.description)
+            views = character.reference_views
+            tooltip = str(views[0][1]) if views else character.description
+            self.add_reference_item(character.name, character, tooltip)
 
     def add_reference_images(self):
         """Append local reference images in the order selected."""
@@ -1304,7 +1306,7 @@ class ImageGenerationWindow(QMainWindow):
         character_notes = []
         for row in range(self.reference_list.count()):
             value = self.reference_list.item(row).data(Qt.UserRole)
-            filename = value.image_path if isinstance(value, Character) else value
+            filename = value.reference_image() if isinstance(value, Character) else value
             image_number = None
             if filename:
                 path = Path(filename).expanduser().resolve()
@@ -1319,6 +1321,7 @@ class ImageGenerationWindow(QMainWindow):
                     note += f" (reference image {image_number})"
                 if value.description:
                     note += f": {value.description}"
+                note += value.reference_sheet_instruction
                 character_notes.append(note)
         if character_notes:
             prompt += "\n\nCharacters:\n" + "\n".join(f"- {note}" for note in character_notes)

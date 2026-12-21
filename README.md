@@ -210,7 +210,7 @@ You can also pass an existing video, slideshow or Suno music project JSON file o
 1. Select a character or choose **New Character**. Enter its name, description and generation prompt.
 2. Choose the text-to-image model, image-to-image model and aspect ratio. Select **Generate All 3 Views** to generate a front view and derive separate side and back views from it. **Generate Missing Views** can complete a character from an existing front image.
 3. Choose **Generate from Image…** for any view to create that angle from an existing character view or a local image file. Import or clear individual views, or choose **Edit…** to refine an image with the Image Editor's comparison, prompt and revision-history features. Choose **Use This View** to return the selected revision.
-4. Select **Save Character**. Global definitions and images are stored under `~/.local/share/venice-ai-video/`. Project-local definitions and images are stored under `<project>/characters/`. The video and slideshow builders use the front reference and description when a character is selected.
+4. Select **Save Character**. Global definitions and images are stored under `~/.local/share/venice-ai-video/`. Project-local definitions and images are stored under `<project>/characters/`. Reference-based video, slideshow and Image Generator requests automatically combine the available front, side and back views into one reference sheet per character, alongside its description. A single available view is sent directly.
 
 ![Character Editor showing three character views](images/character-editor/01-turnaround.png)
 

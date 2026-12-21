@@ -116,6 +116,28 @@ class SlideshowProjectTests(unittest.TestCase):
         self.assertEqual(text_plan[2], [])
         self.assertIn("Red hair", text_plan[1])
 
+    def test_turnaround_uses_one_model_reference(self):
+        """Send a three-view sheet through the single-image edit endpoint and refresh its cache."""
+        side, back = self.root / "side.png", self.root / "back.png"
+        Image.new("RGB", (256, 256), "green").save(side)
+        Image.new("RGB", (256, 256), "blue").save(back)
+        character = Character("Alice", "Red hair", str(self.source),
+                              side_image_path=str(side), back_image_path=str(back))
+        self.project.settings.update(reference_model="edit-model")
+        slide = Slide(prompt="Walking", character_names=["Alice"], mode="reference")
+        plan = image_plan(self.project, slide, [character])
+        self.assertEqual(len(plan[2]), 1)
+        model = EditModel("edit-model", "Test", constraints={"maxInputImages": 1})
+        response = Mock(ok=True, headers={"content-type": "image/png"}, content=self.source.read_bytes())
+        with patch("modules.slideshow_project.requests.post", return_value=response) as post:
+            generate_still(self.project, plan, "test-key", [], [model], self.cancel)
+            self.assertTrue(post.call_args.args[0].endswith("/image/edit"))
+            payload = post.call_args.kwargs["json"]
+            self.assertEqual(base64.b64decode(payload["image"]), plan[2][0].read_bytes())
+            self.assertIn("reference sheet shows one character", payload["prompt"])
+        Image.new("RGB", (256, 256), "yellow").save(back)
+        self.assertNotEqual(image_plan(self.project, slide, [character])[0], plan[0])
+
     def test_vocal_and_lyric_alignment_sidecars(self):
         """The extracted vocal stem, text and song-relative SRT survive reopening."""
         project = self.project

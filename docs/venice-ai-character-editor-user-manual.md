@@ -97,9 +97,9 @@ also use this feature on an older character with an existing single reference.
 Model availability and charges depend on
 Venice's current offerings and your account.
 
-An existing single-image character appears in the **Front view** pane. This
-image is also the primary reference used by the video, slideshow and Image
-Generator applications.
+An existing single-image character appears in the **Front view** pane. When
+multiple views are available, the video, slideshow and Image Generator
+applications combine them into one reference sheet for reference-based generation.
 
 ## 4. Generate, import and edit individual views
 
@@ -182,6 +182,12 @@ directory.
 
 After saving, open the project's **Scenes & Characters** or **Slides** page and
 select **Reload** or **Reload Character Library**, respectively. Check the
-characters that should appear in the scene or slide. Their names, descriptions
-and primary images enter generation requests as appropriate for the chosen
-model. The side and back views remain in the library for inspection and editing.
+characters that should appear in the scene or slide. Reference-based generation
+automatically arranges each character's available front, side and back views
+from left to right on one image. The prompt identifies the sheet as views of the
+same character. Each character uses one reference-image slot, even with all
+three views. Single-view characters use their original image.
+
+The combined JPEG is generated locally in `images/.reference-sheets/` and reused
+until a source view changes. Edits to individual views therefore affect the next
+generation request. The separate images remain editable in the Character Editor.

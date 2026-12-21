@@ -39,6 +39,8 @@ ready to review and share.
    portraits, and title artwork with Venice. Use the Character Editor to
    generate front, side and back views of recurring subjects, save character
    descriptions, and refine the art through successive prompt-driven edits.
+   Reference-based generation combines the available views into one image per
+   character so the model can see the character from several angles.
 4. **Build the visual production.** Import the chosen soundtrack into the Video
    Project Builder or Music Slideshow. Both can prepare a timeline that covers
    the song, giving the creator a framework for introducing scenes, characters,
@@ -132,7 +134,8 @@ visual identity. Describe each character, generate three turnaround views from
 text or a reference image, and refine individual views using the Image Editor's revision workflow. Keep
 widely reusable characters in the shared global library or save characters
 within a particular project's own directory. The video and slideshow tools
-use the selected character's primary reference and description.
+use the selected character's description and available views, combining multiple
+views into one reference sheet for reference-based generation.
 
 ![Character Editor showing the front, side and back views of a character](../images/character-editor/01-turnaround.png)
 

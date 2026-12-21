@@ -1,6 +1,7 @@
 """Exercise character turnaround generation, scoped storage and the desktop workflow offline."""
 
 import base64
+import importlib.util
 import io
 import json
 import shutil
@@ -120,7 +121,18 @@ class CharacterEditorTests(unittest.TestCase):
         self.assertIn("Mara: Private", prompt)
         slide_prompt, refs = slide_inputs(project, Slide(prompt="Walk", character_names=["project:Mara"]), combined)
         self.assertIn("Private", slide_prompt)
-        self.assertEqual(refs, [Path(combined[1].image_path)])
+        sheet = combined[1].reference_image()
+        self.assertEqual(refs, [sheet])
+        self.assertIn("front, side, back, left to right", slide_prompt)
+        self.assertIn("front, side, back, left to right", prompt)
+        self.assertEqual(sheet.parent, project.paths.character_images / ".reference-sheets")
+        self.assertEqual(shared[0].reference_image(), Path(shared[0].image_path))
+        with Image.open(sheet) as image:
+            width, height = image.size
+            self.assertEqual(width, 2040)
+            for index, expected in enumerate(((0, 128, 0), (255, 0, 0), (0, 0, 255))):
+                pixel = image.getpixel((width * (2 * index + 1) // 6, height // 2))
+                self.assertTrue(all(abs(a - b) < 5 for a, b in zip(pixel, expected)))
         self.assertEqual(misplaced_project_assets(project.paths, project.file), {})
         records = json.loads(project.paths.character_library.read_text())
         self.assertTrue(all(records[0][field].startswith("images/") for field in ("image_path", "side_image_path", "back_image_path")))
@@ -130,6 +142,38 @@ class CharacterEditorTests(unittest.TestCase):
         self.assertEqual(local.generation_prompt, "Ink drawing")
         self.assertEqual(EditImage.from_file(local.back_image_path), self.images[2])
         self.assertEqual(character_project_paths(moved / project.file.name).root, moved)
+
+    def test_reference_sheet_refreshes_after_view_edit(self):
+        """Reuse the derived image until a source changes, and support incomplete turnarounds."""
+        front, side = [self.images[i].save(self.root / f"view-{i}.png") for i in range(2)]
+        character = Character("Mara", image_path=str(front), side_image_path=str(side))
+        first = character.reference_image()
+        self.assertEqual(first, character.reference_image())
+        self.images[2].save(side)
+        second = character.reference_image()
+        self.assertNotEqual(first, second)
+        self.assertTrue(second.is_file())
+        character.image_path = ""
+        self.assertEqual(character.reference_image(), side)
+        character.side_image_path = ""
+        self.assertIsNone(character.reference_image())
+
+    def test_image_generator_uses_turnaround_sheet(self):
+        """Selecting a character in Image Generator uses a single reference sheet."""
+        script = Path(__file__).resolve().parents[1] / "venice-ai-image.py"
+        spec = importlib.util.spec_from_file_location("reference_sheet_image_app", script)
+        app = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(app)
+        paths = [image.save(self.root / f"image-view-{index}.png") for index, image in enumerate(self.images)]
+        character = Character("Mara", "Red coat", str(paths[0]),
+                              side_image_path=str(paths[1]), back_image_path=str(paths[2]))
+        window = Mock()
+        window.reference_list.count.return_value = 1
+        window.reference_list.item.return_value.data.return_value = character
+        prompt, references = app.ImageGenerationWindow.edit_inputs(window, "Walk")
+        self.assertEqual(references, [character.reference_image()])
+        self.assertIn("Mara (reference image 1): Red coat", prompt)
+        self.assertIn("front, side, back, left to right", prompt)
 
     def test_single_character_updates_preserve_other_records_and_detect_conflicts(self):
         """Do not lose another editor's additions or overwrite a changed selected character."""

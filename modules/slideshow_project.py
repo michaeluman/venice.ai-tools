@@ -263,13 +263,15 @@ def slide_inputs(project, slide, characters):
     references, notes = [], []
     for character in selected:
         note = character.name
-        if slide.mode != "text" and character.image_path:
-            path = Path(character.image_path).expanduser().resolve(strict=True)
+        if slide.mode != "text" and character.reference_views:
+            path = character.reference_image()
             if path not in references:
                 references.append(path)
             note += f" (reference image {references.index(path) + 1})"
         if character.description:
             note += f": {character.description}"
+        if slide.mode != "text":
+            note += character.reference_sheet_instruction
         notes.append(note)
     if slide.mode == "reference" and not references:
         raise ValueError("Reference-to-image requires a selected character with a reference image.")

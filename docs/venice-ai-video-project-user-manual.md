@@ -284,8 +284,11 @@ tags such as `<Image 1>` or `@Image1` are generated automatically. A model's
 reference-image limit applies separately to each scene. Generation is blocked
 if a scene exceeds that limit or a selected reference file is missing.
 
-The front or original reference is used as the primary image. The standalone
-Character Editor preserves additional side and back views for editing.
+The available front, side and back views are combined into one reference sheet
+per character. The prompt identifies them as views of the same character, and
+the sheet counts as one image against the model's reference limit. A character
+with a single view uses that image directly. The standalone Character Editor
+retains the editable source views.
 Reference images work best when each file clearly shows one character, matches
 the description, and uses a readable pose and lighting. The application copies
 character reference images into the library's `images/` directory and stores
