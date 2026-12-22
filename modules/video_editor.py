@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import uuid
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -23,6 +24,14 @@ FPS = 30
 SAMPLE_RATE = 48000
 FRAME_SAMPLES = SAMPLE_RATE // FPS
 TRACK_KINDS = ("video", "still", "audio", "subtitle")
+AUDIO_TRACK_KINDS = ("video", "audio")
+MIN_GAIN_DB = -60
+MAX_GAIN_DB = 12
+MAX_BALANCE = 100
+MAX_REVERB_MIX = 100
+MIN_REVERB_DECAY = 0.1
+MAX_REVERB_DECAY = 5.0
+DEFAULT_REVERB_DECAY = 1.2
 EFFECTS = {
     "None": "",
     "Grayscale": "hue=s=0",
@@ -117,6 +126,8 @@ class Track:
     name: str
     enabled: bool = True
     id: str = field(default_factory=_id)
+    gain_db: float = 0.0
+    balance: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -134,11 +145,26 @@ class Clip:
     gain_db: float = 0.0
     use_audio: bool = True
     id: str = field(default_factory=_id)
+    fade_in_frames: int = 0
+    fade_out_frames: int = 0
+    reverb_mix: float = 0.0
+    reverb_decay: float = DEFAULT_REVERB_DECAY
 
     @property
     def end(self):
         """Return the first timeline frame after this clip."""
         return self.start + self.duration
+
+
+def _bounded_number(value, low, high):
+    return type(value) in (int, float) and low <= value <= high
+
+
+def track_channel_gains(track):
+    """Return left/right linear gain for a track's dB volume and stereo balance."""
+    volume = 10 ** (track.gain_db / 20)
+    balance = track.balance / MAX_BALANCE
+    return volume * min(1, 1 - balance), volume * min(1, 1 + balance)
 
 
 def _default_tracks():
@@ -241,15 +267,25 @@ class VideoEditorProject:
             raise ValueError("Choose a supported effect for a visual track.")
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", clip.color):
             raise ValueError("Choose a color in #RRGGBB format.")
-        if not math.isfinite(clip.gain_db) or not -60 <= clip.gain_db <= 12:
+        if not math.isfinite(clip.gain_db) or not MIN_GAIN_DB <= clip.gain_db <= MAX_GAIN_DB:
             raise ValueError("Audio gain must be between -60 and +12 dB.")
+        if any(type(value) is not int or not 0 <= value <= clip.duration
+               for value in (clip.fade_in_frames, clip.fade_out_frames)):
+            raise ValueError("Audio fades must be whole frames within the clip duration.")
+        if not _bounded_number(clip.reverb_mix, 0, MAX_REVERB_MIX):
+            raise ValueError("Reverb mix must be between 0 and 100 percent.")
+        if not _bounded_number(clip.reverb_decay, MIN_REVERB_DECAY, MAX_REVERB_DECAY):
+            raise ValueError("Reverb decay must be between 0.1 and 5 seconds.")
+        if (clip.fade_in_frames or clip.fade_out_frames or clip.reverb_mix) and not (
+                asset and asset.audio_stream is not None):
+            raise ValueError("Audio effects require a clip with an audio stream.")
 
     def split(self, clip_id, frame):
         """Split a clip at an interior timeline frame, preserving both source intervals."""
         clip = self.clip(clip_id)
         if not clip or type(frame) is not int or not clip.start < frame < clip.end:
             raise ValueError("Place the playhead inside the selected clip to split it.")
-        left = replace(clip, duration=frame - clip.start)
+        left = self._slice(clip, clip.start, frame)
         right = self._slice(clip, frame, clip.end, new_id=True)
         self.put_clip(left)
         self.put_clip(right)
@@ -258,7 +294,13 @@ class VideoEditorProject:
     def _slice(self, clip, start, end, *, new_id=False):
         asset = self.asset(clip.asset_id)
         offset = start - clip.start if asset and asset.kind in ("video", "audio") else 0
-        return replace(clip, start=start, duration=end - start, source_in=clip.source_in + offset,
+        duration = end - start
+        # Fades remain on the surviving outside edges of the original clip.
+        # A newly cut edge does not acquire an additional fade.
+        fade_in = min(clip.fade_in_frames, duration) if start == clip.start else 0
+        fade_out = min(clip.fade_out_frames, duration) if end == clip.end else 0
+        return replace(clip, start=start, duration=duration, source_in=clip.source_in + offset,
+                       fade_in_frames=fade_in, fade_out_frames=fade_out,
                        id=_id() if new_id else clip.id)
 
     def ripple_cut(self, start, end):
@@ -316,6 +358,12 @@ class VideoEditorProject:
         for track in self.tracks:
             if track.kind not in TRACK_KINDS or not track.name.strip():
                 raise ValueError("Invalid track type or name.")
+            if not _bounded_number(track.gain_db, MIN_GAIN_DB, MAX_GAIN_DB):
+                raise ValueError("Track gain must be between -60 and +12 dB.")
+            if not _bounded_number(track.balance, -MAX_BALANCE, MAX_BALANCE):
+                raise ValueError("Track balance must be between -100 and +100.")
+            if track.kind not in AUDIO_TRACK_KINDS and (track.gain_db or track.balance):
+                raise ValueError("Only video and audio tracks have mixer controls.")
             previous_end = 0
             for clip in sorted((c for c in self.clips if c.track_id == track.id), key=lambda c: c.start):
                 if clip.start < previous_end:
@@ -450,29 +498,74 @@ def preview_size(project):
     return tuple(max(2, round(side * scale / 2) * 2) for side in (project.width, project.height))
 
 
-def audio_mix_inputs(project, clips, *, silence_input, limit):
-    """Build FFmpeg clip inputs and the sample-aligned stereo mix filter.
+@lru_cache(maxsize=4)
+def _afir_normalization(ffmpeg):
+    """Disable impulse normalization across FFmpeg's old and new afir options."""
+    result = subprocess.run([ffmpeg, "-hide_banner", "-h", "filter=afir"],
+                            capture_output=True, text=True, check=True, timeout=10)
+    options = result.stdout + result.stderr
+    return "irnorm=-1" if re.search(r"^\s+irnorm\s", options, re.MULTILINE) else "gtype=none"
 
-    A silent input at the given index establishes the full timeline duration.
-    Set limit for the final mix; prepared live-preview lanes retain raw gain.
+
+def _room_impulse(decay):
+    # A deterministic diffuse response with a short predelay and 60 dB decay.
+    # Scale its energy with length so the wet level stays comparable between rooms.
+    amplitude = 0.65 * math.sqrt(18 * math.log(10) / (SAMPLE_RATE * decay))
+    return (f"anoisesrc=r={SAMPLE_RATE}:d={decay:.6f}:a={amplitude:.9f}:c=white:s=421,"
+            f"aeval=val(0)*exp(-{3 * math.log(10):.9f}*t/{decay:.6f}),adelay=15:all=1")
+
+
+def audio_mix_inputs(project, clips, *, silence_input, limit, apply_track_mix=True, ffmpeg=None):
+    """Build FFmpeg inputs and a sample-aligned stereo mix for timeline clips.
+
+    Clip effects are processed before the track gain and balance. Set
+    apply_track_mix=False when preparing PCM for adjustable live faders.
+    A silent input establishes the timeline duration. The optional executable
+    selects the matching FFmpeg convolution-filter options when reverb is used.
     """
     total_samples = project.duration * FRAME_SAMPLES
     inputs = []
     filters = [f"[{silence_input}:a]atrim=end_sample={total_samples},asetpts=PTS-STARTPTS[silence]"]
     labels = ["[silence]"]
+    next_input = silence_input + 1
     for clip in clips:
         asset = project.asset(clip.asset_id)
         if not (asset and asset.audio_stream is not None and clip.use_audio):
             continue
-        input_index = silence_input + len(labels)
-        label = f"[audio{input_index}]"
+        input_index = next_input
+        next_input += 1
+        name = f"audio{input_index}"
+        label = f"[{name}]"
+        samples = clip.duration * FRAME_SAMPLES
         inputs += ["-ss", _seconds(clip.source_in), "-t", _seconds(clip.duration), "-i", asset.path]
-        filters.append(
-            f"[{input_index}:{asset.audio_stream}]aresample={SAMPLE_RATE}:async=1:first_pts=0,"
-            f"aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,"
-            f"atrim=end_sample={clip.duration * FRAME_SAMPLES},volume={clip.gain_db}dB,"
-            f"adelay={clip.start * FRAME_SAMPLES}S:all=1{label}"
-        )
+        chain = (f"[{input_index}:{asset.audio_stream}]aresample={SAMPLE_RATE}:async=1:first_pts=0,"
+                 f"aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,"
+                 f"atrim=end_sample={samples}")
+        if clip.reverb_mix:
+            ir_index = next_input
+            next_input += 1
+            inputs += ["-f", "lavfi", "-i", _room_impulse(clip.reverb_decay)]
+            normalization = _afir_normalization(ffmpeg or shutil.which("ffmpeg") or "ffmpeg")
+            wet = clip.reverb_mix / MAX_REVERB_MIX
+            # Pad short embedded streams so their reverberation can decay
+            # into the remaining clip interval; the timeline length is fixed.
+            filters.append(f"{chain},apad=whole_len={samples},atrim=end_sample={samples},"
+                           f"asplit=2[{name}dry][{name}source]")
+            filters.append(f"[{name}source][{ir_index}:a]afir=dry=1:wet=1:irfmt=mono:"
+                           f"{normalization}:minp=256:maxp=1024[{name}wet]")
+            chain = (f"[{name}dry][{name}wet]amix=inputs=2:duration=first:normalize=0:"
+                     f"weights='{1 - wet:.8g} {wet:.8g}',atrim=end_sample={samples}")
+        if clip.fade_in_frames:
+            chain += f",afade=t=in:ss=0:ns={clip.fade_in_frames * FRAME_SAMPLES}"
+        if clip.fade_out_frames:
+            fade_samples = clip.fade_out_frames * FRAME_SAMPLES
+            chain += f",afade=t=out:ss={samples - fade_samples}:ns={fade_samples}"
+        chain += f",volume={clip.gain_db}dB"
+        if apply_track_mix:
+            left, right = track_channel_gains(project.track(clip.track_id))
+            if (left, right) != (1.0, 1.0):
+                chain += f",pan=stereo|c0={left:.12g}*c0|c1={right:.12g}*c1"
+        filters.append(f"{chain},adelay={clip.start * FRAME_SAMPLES}S:all=1{label}")
         labels.append(label)
     mix = "".join(labels) + f"amix=inputs={len(labels)}:duration=first:normalize=0"
     if limit:
@@ -528,7 +621,7 @@ def render_project(project, output, cancel=None, progress=None, *, preview=False
                    "-filter_complex_threads", "1", "-f", "concat", "-safe", "0", "-i", playlist,
                    "-f", "lavfi", "-i", f"anullsrc=r={SAMPLE_RATE}:cl=stereo"]
         inputs, filters = audio_mix_inputs(project, _ordered_clips(project, ("video", "audio")),
-                                          silence_input=1, limit=True)
+                                          silence_input=1, limit=True, ffmpeg=ffmpeg)
         command += inputs + ["-filter_complex", filters, "-map", "0:v:0", "-map", "[mix]"]
         cues = _subtitle_cues(project)
         if cues:

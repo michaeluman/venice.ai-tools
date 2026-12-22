@@ -140,7 +140,10 @@ The editor mixes embedded video sound with independent mono or stereo audio
 clips, supports SRT subtitle import and prepares a track-based playback preview
 that loads silently until the user starts playback. On/Off and Solo controls
 switch picture, audio and subtitle lanes live. Solo is a temporary audition,
-while saved enable settings determine the export.
+while saved enable settings determine the export. The Audio Mixer adjusts each
+video or audio lane’s gain and stereo balance during playback. Individual
+clips can have audio fade-in, fade-out and convolution reverb, with all
+settings retained in the editable project and applied to the export.
 Save an editable JSON timeline and export an H.264/AAC MP4 at the chosen
 dimensions. All processing takes place locally with FFmpeg.
 

@@ -21,7 +21,7 @@ from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QtAudio
 from modules.music_video import SubtitleCue, format_srt, normalize_caption_text, run_cancellable, subtitle_filter
 from modules.video_editor import (
     FPS, FRAME_SAMPLES, SAMPLE_RATE, VideoEditorProject, _check_cancel, _render_segment,
-    audio_mix_inputs, preview_size,
+    audio_mix_inputs, preview_size, track_channel_gains,
 )
 
 
@@ -121,7 +121,8 @@ def prepare_track_preview(project, directory, cancel=None, progress=None):
             if any(clip.use_audio and clip.asset_id
                    and project.asset(clip.asset_id).audio_stream is not None for clip in clips):
                 notify(f"Preparing audio: {track.name}…")
-                inputs, filters = audio_mix_inputs(project, clips, silence_input=0, limit=False)
+                inputs, filters = audio_mix_inputs(project, clips, silence_input=0, limit=False,
+                                                   apply_track_mix=False, ffmpeg=ffmpeg)
                 path = directory / f"audio-{len(audio)}.f32"
                 run_cancellable([
                     ffmpeg, "-nostdin", "-v", "error", "-y", "-filter_complex_threads", "1",
@@ -213,6 +214,12 @@ class PreviewAudioMixer:
         self.samples = {track_id: np.memmap(path, dtype="<f4", mode="r").reshape(-1, 2)
                         for track_id, path in prepared.audio.items()}
         self.gain = 1.0
+        self.update_tracks(prepared.project)
+
+    def update_tracks(self, project):
+        """Apply current track faders and stereo balance to subsequent PCM blocks."""
+        self.channel_gains = {track.id: np.array(track_channel_gains(track), dtype=np.float32)
+                              for track in project.tracks if track.id in self.samples}
 
     def reset(self):
         """Reset the peak limiter at a transport discontinuity."""
@@ -223,7 +230,7 @@ class PreviewAudioMixer:
         result = np.zeros((count, 2), dtype=np.float32)
         for track_id, samples in self.samples.items():
             if track_id in active:
-                result += samples[start:start + count]
+                result += samples[start:start + count] * self.channel_gains[track_id]
         if not np.isfinite(result).all():
             raise RuntimeError("Preview audio contains invalid samples.")
         peak = float(np.max(np.abs(result))) if count else 0.0
@@ -286,9 +293,13 @@ class LivePreviewPlayer(QObject):
             raise ValueError("Timeline media changed. Build a new preview.")
         if self.prepared and self.prepared.unavailable & active:
             raise FileNotFoundError("A selected track has missing media. Relink it and rebuild the preview.")
+        picture_changed = self.project is None or self.active != active or (
+            [track.id for track in self.project.tracks] != [track.id for track in project.tracks])
         self.project = project
         self.active = active
-        if self.reader:
+        if self.mixer:
+            self.mixer.update_tracks(project)
+        if self.reader and picture_changed:
             self._display()
 
     def clear(self):
