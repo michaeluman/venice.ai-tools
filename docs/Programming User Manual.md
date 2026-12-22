@@ -24,6 +24,7 @@ Programmer reference for the shared Python modules
 - [16. Qt themes](#16-qt-themes)
 - [17. Integration, testing and maintenance](#17-integration-testing-and-maintenance)
 - [18. Audio post-processing](#18-audio-post-processing)
+19. [Non-linear video editing](#19-non-linear-video-editing)
 
 ## 1. Development environment
 
@@ -88,6 +89,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
 | Suno Library CLI | [suno-library.py](../suno-library.py) | `suno_mcp`, SQLite, CSV, JSON. |
+| Non-linear Video Editor | [venice-ai-nlve.py](../venice-ai-nlve.py) | `video_editor`, `video_editor_gui`, `music_video`, `qt_theme`, `qt_window`. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
 | Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_timeline`, `audio_timeline_gui`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
@@ -1653,3 +1655,106 @@ The [Audio Post-Processing user manual](venice-ai-audio-post-processing-user-man
 covers the complete interactive workflow. The regression tests use synthetic
 WAV fixtures and mocked Demucs output, with actual FFmpeg filtering, mixing and
 export.
+
+## 19. Non-linear video editing
+
+Source files [modules/video_editor.py](../modules/video_editor.py) and
+[modules/video_editor_gui.py](../modules/video_editor_gui.py).
+
+The headless editor module stores all clip positions and source intervals
+as integer frames at `FPS = 30`. `seconds_to_frames(seconds)` validates a
+nonnegative finite time and rounds it to the nearest frame. FFmpeg renders
+the picture in segments, then concatenates those segments, mixes audio
+at 48 kHz, and burns subtitles using the shared `music_video` helpers.
+There are no service calls.
+
+### Data model
+
+- `Asset(path, kind, frames=0, video_stream=None, audio_stream=None, channels=0, id=...)`
+  is a frozen record for a source file. `kind` is `"video"`, `"still"` or
+  `"audio"`. `frames` is the usable source length for timed media. Stream
+  indices refer to FFprobe stream indices. `name` is the source filename.
+  Use `probe_asset(path) -> Asset` to inspect and validate a local file.
+- `Track(kind, name, enabled=True, id=...)` is a frozen lane record. The
+  supported kinds are `"video"`, `"still"`, `"audio"` and `"subtitle"`.
+  The order of the project's tracks controls visual priority.
+- `Clip(track_id, start, duration, asset_id="", source_in=0, text="", color="#171f30", effect="None", gain_db=0.0, use_audio=True, id=...)`
+  is a frozen clip record. `end` is the exclusive timeline end. An empty
+  `asset_id` indicates a generated color, title or subtitle depending on the
+  track kind and text. `EFFECTS` maps supported effect names to FFmpeg
+  filters. `use_audio` controls source sound from a timed asset.
+- `VideoEditorProject(assets=..., tracks=..., clips=..., width=1920, height=1080)`
+  contains the media bin, ordered tracks, placed clips and render dimensions.
+  Its `duration` property returns the maximum exclusive clip end.
+
+All record IDs default to unique UUID strings. The project methods are:
+
+| Method | Behavior |
+| --- | --- |
+| `asset(asset_id)`, `track(track_id)`, `clip(clip_id)` | Look up records by ID. Asset and clip lookups return `None` if absent. Track lookup raises `StopIteration` for an unknown ID. |
+| `clip_name(clip)`, `track_end(track_id)` | Return the display label or the end of a track in frames. |
+| `add_asset(asset) -> Asset` | Register a source; reuse an existing entry with the same path. |
+| `add_track(kind, name) -> Track` | Create a lane above the existing lanes of that media type. |
+| `put_clip(clip)` | Insert or replace by clip ID, rejecting incompatible lanes, out-of-source trims, invalid properties and same-lane overlaps. |
+| `split(clip_id, frame) -> Clip` | Divide an interior clip interval, returning the new right-hand clip. |
+| `ripple_cut(start, end)` | Remove a half-open frame interval from all tracks, preserving the source offsets of surviving pieces and shifting subsequent clips. |
+| `import_subtitles(path, track_id, offset=0)` | Parse a UTF-8 SRT and insert its cues at the requested frame offset. The operation rolls back if any cue conflicts. |
+| `validate()` | Validate dimensions, IDs, track types, source trims and non-overlapping lane intervals. |
+| `save(path)`, `load(path) -> VideoEditorProject` | Atomically save and read a version 1 `venice-nlve` JSON project. Source paths inside the project directory are stored relative to it. |
+
+### Local rendering
+
+`render_project(project, output, cancel=None, progress=None, *, preview=False) -> Path`
+validates the timeline and exports an MP4 to the destination. It requires
+FFmpeg with libx264 and libass. Disabled tracks do not contribute picture,
+audio or text. Picture gaps render black, audio gaps are silent, and the
+highest active visual lane determines the picture. Audio from video and
+audio clips is converted to stereo and mixed with a peak limiter. Subtitles
+from active tracks combine into timed cues.
+
+Set `preview=True` to reduce output dimensions to fit within 640 × 360 and
+use quicker encoder settings. Pass a `threading.Event` to cancel with
+`OperationCancelled`, and a callable receiving a status string for progress
+updates. Export publishes atomically from a temporary file only after
+successful completion.
+
+```python
+from modules.video_editor import Clip, VideoEditorProject, probe_asset, render_project
+
+project = VideoEditorProject(width=1280, height=720)
+video = project.add_asset(probe_asset("scene.mp4"))
+audio = project.add_asset(probe_asset("music.wav"))
+subtitle_track, video_track, still_track, audio_track, _ = project.tracks
+
+project.put_clip(Clip(still_track.id, 0, 90, text="My film", color="#25405d"))
+project.put_clip(Clip(video_track.id, 90, video.frames, video.id))
+project.put_clip(Clip(audio_track.id, 0, min(audio.frames, project.duration), audio.id))
+project.put_clip(Clip(subtitle_track.id, 90, min(60, video.frames), text="Opening scene"))
+project.save("film.nlve.json")
+render_project(project, "film.mp4")
+```
+
+### Qt workspace
+
+`VideoEditorWindow` is the standalone `QMainWindow` with a media bin,
+program preview, track controls, and clip properties. It commits edits
+through validated project copies for session undo and redo. `TimelineWidget`
+draws the track ruler, clip rectangles and playhead. Its
+`selection_changed(clip_id, track_id)`, `seek_requested(frame)`,
+`move_requested(clip_id, track_id, start)`, and `edit_requested(clip_id)`
+signals request operations from the window. `refresh(project, clip_id,
+track_id, playhead)` updates the painted state and `set_zoom(scale)` sets
+horizontal pixels per second.
+
+`ClipDialog(project, kinds, playhead, selected_track, *, asset=None,
+clip=None, generated="", parent=None)` edits clip properties. A successful
+dialog provides the validated `result_clip`. `RenderWorker(project, output,
+preview, parent=None)` is a cancellable QThread with a `progress(str)`
+signal, a cancellation event, and `result` or `error` on completion.
+`PreviewScreen` displays decoded QVideoFrames via `show_frame(video_frame)`
+and preserves the image aspect ratio. `clear_frame(message)` resets the
+display. The window uses QMediaPlayer with QVideoSink and QAudioOutput for
+preview playback. `main()` starts the Qt application.
+
+See the [Non-linear Video Editor user manual](venice-ai-nlve-user-manual.md)
+for the normal interactive workflow.
