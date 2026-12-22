@@ -1754,7 +1754,9 @@ signal, a cancellation event, and `result` or `error` on completion.
 `PreviewScreen` displays decoded QVideoFrames via `show_frame(video_frame)`
 and preserves the image aspect ratio. `clear_frame(message)` resets the
 display. The window uses QMediaPlayer with QVideoSink and QAudioOutput for
-preview playback. `main()` starts the Qt application.
+preview playback. QAudioOutput remains muted while loading the first frame
+and while paused or stopped. Transport controls enable after the first
+frame is displayed. `main()` starts the Qt application.
 
 See the [Non-linear Video Editor user manual](venice-ai-nlve-user-manual.md)
 for the normal interactive workflow.

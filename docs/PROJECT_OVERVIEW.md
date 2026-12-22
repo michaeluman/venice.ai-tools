@@ -137,7 +137,8 @@ text title cards, and apply per-clip visual effects. Split clips at the
 playhead or remove a time interval across all tracks with a ripple cut.
 
 The editor mixes embedded video sound with independent mono or stereo audio
-clips, supports SRT subtitle import and provides a rendered playback preview.
+clips, supports SRT subtitle import and provides a rendered playback preview
+that loads silently until the user starts playback.
 Save an editable JSON timeline and export an H.264/AAC MP4 at the chosen
 dimensions. All processing takes place locally with FFmpeg.
 

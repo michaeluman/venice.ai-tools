@@ -450,6 +450,7 @@ class VideoEditorWindow(QMainWindow):
         self.player = QMediaPlayer(self)
         self.audio_output = QAudioOutput(self)
         self.audio_output.setVolume(0.8)
+        self.audio_output.setMuted(True)
         self.player.setAudioOutput(self.audio_output)
         self.video_sink = QVideoSink(self)
         self.player.setVideoSink(self.video_sink)
@@ -681,9 +682,10 @@ class VideoEditorWindow(QMainWindow):
         self.timeline.refresh(self.project, self.selected_clip, self.selected_track, self.playhead)
         self._refresh_time()
         self.preview_slider.setMaximum(self.project.duration)
-        self.play_button.setEnabled(self.preview_ready and not self.worker)
-        self.stop_button.setEnabled(self.preview_ready and not self.worker)
-        self.preview_slider.setEnabled(self.preview_ready and not self.worker)
+        transport_ready = self.preview_ready and not self.preview_loading and not self.worker
+        self.play_button.setEnabled(transport_ready)
+        self.stop_button.setEnabled(transport_ready)
+        self.preview_slider.setEnabled(transport_ready)
         self.build_preview.setEnabled(bool(self.project.duration) and not self.worker)
         self.render_button.setEnabled(bool(self.project.duration) and not self.worker)
         self.ripple_button.setEnabled(bool(self.project.duration) and not self.worker)
@@ -732,6 +734,7 @@ class VideoEditorWindow(QMainWindow):
         return True
 
     def _invalidate_preview(self):
+        self.audio_output.setMuted(True)
         self.preview_ready = False
         self.preview_loading = False
         self.player.stop()
@@ -1107,36 +1110,44 @@ class VideoEditorWindow(QMainWindow):
                     scrollbar.setValue(max(0, x - self.timeline.HEADER))
 
     def _playback_state(self, state):
-        self.play_button.setText("Pause" if state == QMediaPlayer.PlayingState else "Play")
+        playing = self.preview_ready and not self.preview_loading and state == QMediaPlayer.PlayingState
+        if not playing:
+            self.audio_output.setMuted(True)
+        self.play_button.setText("Pause" if playing else "Play")
 
     def _media_status(self, state):
         if self.preview_ready and self.preview_loading and state == QMediaPlayer.LoadedMedia:
             frame = min(self.playhead, max(0, self.project.duration - 1))
             self.player.setPosition(round(frame * 1000 / FPS))
-            # Start decoding and pause on the first displayed frame.
+            # Decode the first frame silently before enabling the transport.
+            self.audio_output.setMuted(True)
             self.player.play()
 
     def _preview_frame(self, frame):
         if self.preview_ready and frame.isValid():
             self.screen.show_frame(frame)
             if self.preview_loading:
-                self.preview_loading = False
                 self.player.pause()
+                self.preview_loading = False
+                self.status.setText("Preview ready. Press Play or seek on the timeline.")
+                self._refresh()
 
     def _playback_error(self, error, message):
         if self.preview_ready and error != QMediaPlayer.NoError:
+            self.audio_output.setMuted(True)
             self.preview_ready = self.preview_loading = False
             self.screen.clear_frame("Preview playback failed.")
             self.status.setText(f"Preview playback: {message}")
             self._refresh()
 
     def _toggle_play(self):
-        if self.preview_ready:
+        if self.preview_ready and not self.preview_loading:
             if self.player.playbackState() == QMediaPlayer.PlayingState:
                 self.player.pause()
             else:
                 if self.playhead >= self.project.duration:
                     self._seek(0)
+                self.audio_output.setMuted(False)
                 self.player.play()
 
     def _stop_play(self):
@@ -1195,8 +1206,9 @@ class VideoEditorWindow(QMainWindow):
                 self.screen.clear_frame("Loading preview…")
                 self.preview_ready = True
                 self.preview_loading = True
+                self.audio_output.setMuted(True)
+                self.status.setText("Loading preview…")
                 self.player.setSource(QUrl.fromLocalFile(str(worker.result)))
-                self.status.setText("Preview ready. Press Play or seek on the timeline.")
             else:
                 self.status.setText(f"Rendered {worker.result}")
         elif worker.error:

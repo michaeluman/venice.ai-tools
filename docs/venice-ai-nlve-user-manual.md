@@ -122,6 +122,8 @@ are burned into the picture when rendering.
 
 1. Select **Build preview** (Ctrl+P). FFmpeg creates a temporary MP4 with the
    same timeline, effects, subtitles and audio mix at up to 640 × 360.
+   The first frame loads silently. Playback controls become available when
+   the preview is ready.
 2. Select **Play** or **Pause**, **Stop** to return to the start, or seek by
    clicking the ruler or dragging the preview slider. The preview position
    and the timeline playhead are synchronized.

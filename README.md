@@ -345,7 +345,7 @@ python venice-ai-nlve.py
 2. Double-click an asset or choose **Place selected asset…**. Select a compatible track, timeline start, duration, and source-in point where applicable. Use **Playhead** or **Append** for quick placement.
 3. Drag clips on the timeline to reposition them. Double-click a clip to edit its trim, effect, or audio gain. Click the ruler to set the playhead, then select **Split at playhead** to split the selected clip.
 4. Add lanes with **Add track…**, create a **Color screen…**, **Title card…**, or **Subtitle…**, or import an SRT from the **Clips** menu. Use **Ripple cut…** to remove time across all tracks while maintaining synchronization.
-5. Select **Build preview** to render an accelerated playback version with the same picture, effects, captions, and mix as the final timeline. Play, pause, or seek through the preview.
+5. Select **Build preview** to render an accelerated playback version with the same picture, effects, captions, and mix as the final timeline. The preview loads silently. Play, pause, or seek once it is ready.
 6. Save the editable project as `.nlve.json`. Choose **Render MP4…** to export an H.264 video with AAC stereo sound. Set the frame dimensions in **Project → Output size…**.
 
 Local editing and rendering require FFmpeg, FFprobe and the shared Python

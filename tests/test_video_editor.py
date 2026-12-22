@@ -8,6 +8,7 @@ import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -88,6 +89,61 @@ class VideoEditorProjectTests(unittest.TestCase):
             loaded = VideoEditorProject.load(moved / document.name)
             self.assertEqual(loaded.assets[0].path, str(moved / image.name))
             self.assertEqual(loaded.clips, project.clips)
+
+
+class VideoEditorPreviewTests(unittest.TestCase):
+    """Exercise the preview's mute and transport behavior during initial decoding."""
+
+    def test_preview_loads_silently_until_explicit_playback(self):
+        """Mute first-frame decoding, then restore sound only for user-initiated playback."""
+        from PySide6.QtMultimedia import QMediaPlayer
+        from PySide6.QtWidgets import QApplication
+        from modules.video_editor_gui import VideoEditorWindow
+
+        self.__class__.qt_app = QApplication.instance() or QApplication([])
+        window = VideoEditorWindow()
+        self.addCleanup(window.close)
+        player = Mock()
+        window.player = player
+        window.worker = Mock(result=window.preview_path, preview=True)
+        window._render_finished()
+        self.assertTrue(window.preview_loading)
+        self.assertTrue(window.audio_output.isMuted())
+        self.assertFalse(window.play_button.isEnabled())
+
+        window._media_status(QMediaPlayer.LoadedMedia)
+        player.play.assert_called_once()
+        window._playback_state(QMediaPlayer.PlayingState)
+        self.assertTrue(window.audio_output.isMuted())
+        self.assertEqual(window.play_button.text(), "Play")
+        window._toggle_play()
+        player.play.assert_called_once()
+
+        frame = Mock()
+        frame.isValid.return_value = True
+        with patch.object(window.screen, "show_frame") as show_frame:
+            window._preview_frame(frame)
+            show_frame.assert_called_once_with(frame)
+        player.pause.assert_called_once()
+        self.assertFalse(window.preview_loading)
+        self.assertTrue(window.audio_output.isMuted())
+        self.assertTrue(window.play_button.isEnabled())
+
+        player.playbackState.return_value = QMediaPlayer.PausedState
+        window._toggle_play()
+        self.assertEqual(player.play.call_count, 2)
+        window._playback_state(QMediaPlayer.PlayingState)
+        self.assertFalse(window.audio_output.isMuted())
+        self.assertEqual(window.play_button.text(), "Pause")
+
+        player.playbackState.return_value = QMediaPlayer.PlayingState
+        window._toggle_play()
+        window._playback_state(QMediaPlayer.PausedState)
+        self.assertEqual(player.pause.call_count, 2)
+        self.assertTrue(window.audio_output.isMuted())
+        window._invalidate_preview()
+        self.assertTrue(window.audio_output.isMuted())
+        self.assertFalse(window.preview_ready)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
