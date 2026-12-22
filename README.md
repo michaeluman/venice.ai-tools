@@ -24,7 +24,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
 | Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
-| Non-linear Video Editor (NLVE) | `venice-ai-nlve.py` | Assemble video, still images, mono and stereo audio, title cards and subtitles on a multitrack timeline, preview edits, and render MP4. |
+| Non-linear Video Editor (NLVE) | `venice-ai-nlve.py` | Assemble video, still images, mono and stereo audio, title cards and subtitles on a multitrack timeline, audition tracks live, and render MP4. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
 | Suno Library CLI | `suno-library.py` | List and search your songs, export metadata and lyrics, and synchronize a local catalog using the shared Suno authorization. |
 | Audio Post-Processing | `venice-ai-audio-post-processing.py` | Import and position multiple recordings, isolate stems per recording, edit stereo waveforms, remix tracks and export audio. |
@@ -345,11 +345,11 @@ python venice-ai-nlve.py
 2. Double-click an asset or choose **Place selected asset…**. Select a compatible track, timeline start, duration, and source-in point where applicable. Use **Playhead** or **Append** for quick placement.
 3. Drag clips on the timeline to reposition them. Double-click a clip to edit its trim, effect, or audio gain. Click the ruler to set the playhead, then select **Split at playhead** to split the selected clip.
 4. Add lanes with **Add track…**, create a **Color screen…**, **Title card…**, or **Subtitle…**, or import an SRT from the **Clips** menu. Use **Ripple cut…** to remove time across all tracks while maintaining synchronization.
-5. Select **Build preview** to render an accelerated playback version with the same picture, effects, captions, and mix as the final timeline. The preview loads silently. Play, pause, or seek once it is ready.
+5. Select **Build preview** to prepare picture, subtitle and audio tracks for playback. It loads silently. Play, pause, or seek, then click a lane’s **On/Off** or **Solo** button to change the picture, sound or captions live. Enable settings are saved and affect export. Solo is a temporary playback audition.
 6. Save the editable project as `.nlve.json`. Choose **Render MP4…** to export an H.264 video with AAC stereo sound. Set the frame dimensions in **Project → Output size…**.
 
 Local editing and rendering require FFmpeg, FFprobe and the shared Python
-environment. No Venice API key is needed. See the
+environment, including PyAV for interactive preview. No Venice API key is needed. See the
 [Non-linear Video Editor user manual](docs/venice-ai-nlve-user-manual.md)
 for track ordering, source-file references, clip placement and export details.
 

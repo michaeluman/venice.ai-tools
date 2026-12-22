@@ -91,59 +91,143 @@ class VideoEditorProjectTests(unittest.TestCase):
             self.assertEqual(loaded.clips, project.clips)
 
 
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
 class VideoEditorPreviewTests(unittest.TestCase):
-    """Exercise the preview's mute and transport behavior during initial decoding."""
+    """Exercise silent loading and track isolation with real prepared preview media."""
 
-    def test_preview_loads_silently_until_explicit_playback(self):
-        """Mute first-frame decoding, then restore sound only for user-initiated playback."""
-        from PySide6.QtMultimedia import QMediaPlayer
+    def setUp(self):
+        """Create overlapping pictures, multiple audio tracks and timed captions."""
+        from modules.video_editor_preview import prepare_track_preview
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        video = root / "video.mp4"
+        tone = root / "tone.wav"
+        still = root / "still.png"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "1", "-threads", "1", "-c:v", "libx264", "-c:a", "aac", str(video),
+        ], check=True)
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+            "-t", "1", str(tone),
+        ], check=True)
+        Image.new("RGB", (160, 90), "#308040").save(still)
+        self.project = VideoEditorProject(width=320, height=180)
+        cue, self.video, self.still, self.audio, _ = self.project.tracks
+        v, i, a = [self.project.add_asset(probe_asset(path)) for path in (video, still, tone)]
+        self.project.put_clip(Clip(self.video.id, 0, 30, v.id))
+        self.project.put_clip(Clip(self.still.id, 0, 30, i.id))
+        self.project.put_clip(Clip(self.audio.id, 0, 30, a.id))
+        self.project.put_clip(Clip(cue.id, 0, 30, text="First cue"))
+        self.cue = cue
+        second_cue = self.project.add_track("subtitle", "Second caption")
+        self.project.put_clip(Clip(second_cue.id, 0, 30, text="Second cue"))
+        self.second_cue = second_cue
+        self.project.tracks = [replace(t, enabled=False) if t.id == self.still.id else t
+                               for t in self.project.tracks]
+        self.prepared = prepare_track_preview(self.project, root / "preview")
+
+    def test_live_picture_caption_and_audio_selection(self):
+        """Prepared disabled tracks can be revealed, and picture/audio/caption solos are independent."""
+        from modules.video_editor_preview import PreviewPictureReader, PreviewAudioMixer, active_track_ids
+
+        picture = PreviewPictureReader(self.prepared)
+        self.addCleanup(picture.close)
+        mixer = PreviewAudioMixer(self.prepared)
+        active = active_track_ids(self.project)
+        baseline = np.asarray(picture.frame(self.project, 5, active))
+        self.assertGreater(int(baseline[0, 0, 0]), 200)
+        self.assertGreater(np.max(mixer.read(0, 1600, active)), 0.07)
+
+        # Isolate a formerly disabled still: picture is visible, audio silent.
+        still_only = active_track_ids(self.project, self.still.id)
+        green = np.asarray(picture.frame(self.project, 5, still_only))
+        self.assertGreater(int(green[0, 0, 1]), int(green[0, 0, 0]))
+        self.assertEqual(float(np.max(np.abs(mixer.read(0, 1600, still_only)))), 0)
+
+        # An audio-only solo shows black, and video-only includes embedded audio.
+        audio_only = active_track_ids(self.project, self.audio.id)
+        self.assertEqual(np.max(np.asarray(picture.frame(self.project, 5, audio_only))), 0)
+        self.assertGreater(np.linalg.norm(mixer.read(0, 1600, audio_only)), 0)
+        video_only = active_track_ids(self.project, self.video.id)
+        self.assertGreater(np.linalg.norm(mixer.read(0, 1600, video_only)), 0)
+        self.assertFalse(np.array_equal(mixer.read(0, 1600, audio_only), mixer.read(0, 1600, video_only)))
+
+        # Each subtitle can be selected separately on a black background.
+        first = np.asarray(picture.frame(self.project, 5, active_track_ids(self.project, self.cue.id)))
+        second = np.asarray(picture.frame(self.project, 5, active_track_ids(self.project, self.second_cue.id)))
+        self.assertGreater(np.count_nonzero(first), 0)
+        self.assertFalse(np.array_equal(first, second))
+
+        # Track changes preserve the underlying prepared media.
+        self.project.tracks = [replace(t, enabled=True) if t.id == self.still.id else
+                               replace(t, enabled=False) if t.id == self.video.id else t
+                               for t in self.project.tracks]
+        self.assertTrue(self.prepared.reusable_for(self.project))
+        green = np.asarray(picture.frame(self.project, 5, active_track_ids(self.project)))
+        self.assertGreater(int(green[0, 0, 1]), int(green[0, 0, 0]))
+
+    def test_loading_is_silent_and_track_switch_preserves_playback(self):
+        """Build/seek is silent; live solo does not restart the sink or change saved enable state."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtMultimedia import QtAudio
+        from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication
         from modules.video_editor_gui import VideoEditorWindow
+        from modules.video_editor_preview import LivePreviewPlayer
 
         self.__class__.qt_app = QApplication.instance() or QApplication([])
         window = VideoEditorWindow()
+        confirm = patch.object(window, "_confirm_leave", return_value=True)
+        confirm.start()
+        self.addCleanup(confirm.stop)
         self.addCleanup(window.close)
-        player = Mock()
-        window.player = player
-        window.worker = Mock(result=window.preview_path, preview=True)
-        window._render_finished()
-        self.assertTrue(window.preview_loading)
-        self.assertTrue(window.audio_output.isMuted())
-        self.assertFalse(window.play_button.isEnabled())
-
-        window._media_status(QMediaPlayer.LoadedMedia)
-        player.play.assert_called_once()
-        window._playback_state(QMediaPlayer.PlayingState)
-        self.assertTrue(window.audio_output.isMuted())
-        self.assertEqual(window.play_button.text(), "Play")
-        window._toggle_play()
-        player.play.assert_called_once()
-
-        frame = Mock()
-        frame.isValid.return_value = True
-        with patch.object(window.screen, "show_frame") as show_frame:
-            window._preview_frame(frame)
-            show_frame.assert_called_once_with(frame)
-        player.pause.assert_called_once()
-        self.assertFalse(window.preview_loading)
-        self.assertTrue(window.audio_output.isMuted())
-        self.assertTrue(window.play_button.isEnabled())
-
-        player.playbackState.return_value = QMediaPlayer.PausedState
-        window._toggle_play()
-        self.assertEqual(player.play.call_count, 2)
-        window._playback_state(QMediaPlayer.PlayingState)
-        self.assertFalse(window.audio_output.isMuted())
-        self.assertEqual(window.play_button.text(), "Pause")
-
-        player.playbackState.return_value = QMediaPlayer.PlayingState
-        window._toggle_play()
-        window._playback_state(QMediaPlayer.PausedState)
-        self.assertEqual(player.pause.call_count, 2)
-        self.assertTrue(window.audio_output.isMuted())
-        window._invalidate_preview()
-        self.assertTrue(window.audio_output.isMuted())
-        self.assertFalse(window.preview_ready)
+        window._set_project(self.project)
+        with patch("modules.video_editor_preview.QAudioSink") as sink_class:
+            sink = sink_class.return_value
+            sink.error.return_value = QtAudio.Error.NoError
+            sink.state.return_value = QtAudio.State.ActiveState
+            sink.bytesFree.return_value = LivePreviewPlayer.QUEUE * LivePreviewPlayer.FRAME_BYTES
+            sink.processedUSecs.return_value = 0
+            sink.start.return_value.write.side_effect = len
+            window.player.load(self.prepared, window.project, 0)
+            window.preview_ready = True
+            window._refresh()
+            sink_class.assert_not_called()
+            self.assertTrue(window.play_button.isEnabled())
+            window._toggle_play()
+            self.assertTrue(window.player.playing)
+            sink.start.assert_called_once()
+            # Click the still lane's Solo control while playing.
+            still_index = window.project.tracks.index(window.project.track(self.still.id))
+            _, solo = window.timeline._track_buttons(still_index)
+            QTest.mouseClick(window.timeline, Qt.LeftButton, pos=solo.center().toPoint())
+            self.assertEqual(window.solo_track, self.still.id)
+            self.assertFalse(window.project.track(self.still.id).enabled)
+            self.assertTrue(window.player.playing)
+            self.assertIs(window.player.prepared, self.prepared)
+            sink.processedUSecs.return_value = 100000
+            window.player._pump()
+            self.assertGreater(window.playhead, 0)
+            self.assertFalse(any(sink.start.return_value.write.call_args.args[0]))
+            sink.start.assert_called_once()
+            # Clear solo and switch a persistent track enable while playing.
+            QTest.mouseClick(window.timeline, Qt.LeftButton, pos=solo.center().toPoint())
+            toggle, _ = window.timeline._track_buttons(still_index)
+            QTest.mouseClick(window.timeline, Qt.LeftButton, pos=toggle.center().toPoint())
+            self.assertTrue(window.project.track(self.still.id).enabled)
+            self.assertTrue(window.player.playing)
+            window._undo()
+            self.assertFalse(window.project.track(self.still.id).enabled)
+            self.assertTrue(window.player.playing)
+            sink.start.assert_called_once()
+            window._stop_play()
+            self.assertFalse(window.player.playing)
+            self.assertEqual(window.playhead, 0)
+            window._write_project(window.project_file or Path(self.directory.name) / "test.nlve.json")
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")

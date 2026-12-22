@@ -437,8 +437,48 @@ def _render_segment(ffmpeg, project, segment, size, directory, output, cancel, p
     command += ["-vf", ",".join(filters), "-frames:v", str(count), "-an", "-sn",
                 "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast" if preview else "fast",
                 "-crf", "28" if preview else "18", "-pix_fmt", "yuv420p",
-                "-video_track_timescale", str(FPS * 1000), output]
+                "-video_track_timescale", str(FPS * 1000)]
+    if preview:
+        command += ["-g", str(FPS)]
+    command.append(output)
     run_cancellable(command, cancel)
+
+
+def preview_size(project):
+    """Return the even dimensions of the project's aspect-preserving preview."""
+    scale = min(1, 640 / project.width, 360 / project.height)
+    return tuple(max(2, round(side * scale / 2) * 2) for side in (project.width, project.height))
+
+
+def audio_mix_inputs(project, clips, *, silence_input, limit):
+    """Build FFmpeg clip inputs and the sample-aligned stereo mix filter.
+
+    A silent input at the given index establishes the full timeline duration.
+    Set limit for the final mix; prepared live-preview lanes retain raw gain.
+    """
+    total_samples = project.duration * FRAME_SAMPLES
+    inputs = []
+    filters = [f"[{silence_input}:a]atrim=end_sample={total_samples},asetpts=PTS-STARTPTS[silence]"]
+    labels = ["[silence]"]
+    for clip in clips:
+        asset = project.asset(clip.asset_id)
+        if not (asset and asset.audio_stream is not None and clip.use_audio):
+            continue
+        input_index = silence_input + len(labels)
+        label = f"[audio{input_index}]"
+        inputs += ["-ss", _seconds(clip.source_in), "-t", _seconds(clip.duration), "-i", asset.path]
+        filters.append(
+            f"[{input_index}:{asset.audio_stream}]aresample={SAMPLE_RATE}:async=1:first_pts=0,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,"
+            f"atrim=end_sample={clip.duration * FRAME_SAMPLES},volume={clip.gain_db}dB,"
+            f"adelay={clip.start * FRAME_SAMPLES}S:all=1{label}"
+        )
+        labels.append(label)
+    mix = "".join(labels) + f"amix=inputs={len(labels)}:duration=first:normalize=0"
+    if limit:
+        mix += ",alimiter=limit=0.95:level=0:latency=1"
+    filters.append(mix + "[mix]")
+    return inputs, ";".join(filters)
 
 
 def render_project(project, output, cancel=None, progress=None, *, preview=False):
@@ -466,8 +506,7 @@ def render_project(project, output, cancel=None, progress=None, *, preview=False
             raise FileNotFoundError(f"Missing media: {asset.path}")
     size = (project.width, project.height)
     if preview:
-        scale = min(1, 640 / project.width, 360 / project.height)
-        size = tuple(max(2, round(side * scale / 2) * 2) for side in size)
+        size = preview_size(project)
     output.parent.mkdir(parents=True, exist_ok=True)
     notify = progress or (lambda message: None)
     with tempfile.TemporaryDirectory(prefix="venice-nlve-") as work:
@@ -488,26 +527,9 @@ def render_project(project, output, cancel=None, progress=None, *, preview=False
         command = [ffmpeg, "-nostdin", "-v", "error", "-y", "-filter_threads", "1",
                    "-filter_complex_threads", "1", "-f", "concat", "-safe", "0", "-i", playlist,
                    "-f", "lavfi", "-i", f"anullsrc=r={SAMPLE_RATE}:cl=stereo"]
-        total_samples = project.duration * FRAME_SAMPLES
-        filters = [f"[1:a]atrim=end_sample={total_samples},asetpts=PTS-STARTPTS[silence]"]
-        labels = ["[silence]"]
-        for clip in _ordered_clips(project, ("video", "audio")):
-            asset = project.asset(clip.asset_id)
-            if not (asset and asset.audio_stream is not None and clip.use_audio):
-                continue
-            input_index = len(labels) + 1
-            label = f"[audio{input_index}]"
-            command += ["-ss", _seconds(clip.source_in), "-t", _seconds(clip.duration), "-i", asset.path]
-            filters.append(
-                f"[{input_index}:{asset.audio_stream}]aresample={SAMPLE_RATE}:async=1:first_pts=0,"
-                f"aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,"
-                f"atrim=end_sample={clip.duration * FRAME_SAMPLES},volume={clip.gain_db}dB,"
-                f"adelay={clip.start * FRAME_SAMPLES}S:all=1{label}"
-            )
-            labels.append(label)
-        filters.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:normalize=0,"
-                       "alimiter=limit=0.95:level=0:latency=1[mix]")
-        command += ["-filter_complex", ";".join(filters), "-map", "0:v:0", "-map", "[mix]"]
+        inputs, filters = audio_mix_inputs(project, _ordered_clips(project, ("video", "audio")),
+                                          silence_input=1, limit=True)
+        command += inputs + ["-filter_complex", filters, "-map", "0:v:0", "-map", "[mix]"]
         cues = _subtitle_cues(project)
         if cues:
             subtitles = directory / "subtitles.srt"

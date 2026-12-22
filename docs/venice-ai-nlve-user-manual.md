@@ -59,6 +59,19 @@ track and two audio tracks. Use **Add track…** to create more lanes of any
 type. Select a track by clicking its name in the timeline, then use the
 **Tracks** menu to rename, reorder, enable, disable or remove it.
 
+Every timeline header has **On/Off** and **Solo** buttons. After building a
+preview, click either button during playback or while paused:
+
+- **On/Off** sets the track’s saved enable state. It immediately changes
+  the preview, can be undone, and determines whether the track is included
+  in the final export. Disabling a video lane also silences its embedded sound.
+- **Solo** auditions just that lane, including an otherwise disabled lane.
+  A soloed audio or subtitle track has a black picture background. Click
+  Solo again or choose **Tracks → Clear solo** to restore the saved enable
+  states. Solo is session-only and has no effect on the exported MP4.
+
+![Timeline track controls with the still lane soloed](../images/nonlinear-video-editor/track-isolation.png)
+
 - **Picture** uses the highest enabled video or still track with an active
   clip. Move a track up or down to change which picture takes priority.
   Source images and video fit inside the output frame with black bars as
@@ -120,16 +133,19 @@ are burned into the picture when rendering.
 
 ## Preview and export
 
-1. Select **Build preview** (Ctrl+P). FFmpeg creates a temporary MP4 with the
-   same timeline, effects, subtitles and audio mix at up to 640 × 360.
-   The first frame loads silently. Playback controls become available when
-   the preview is ready.
+1. Select **Build preview** (Ctrl+P). FFmpeg prepares temporary picture clips,
+   rendered caption overlays and stereo audio lanes at up to 640 × 360. The
+   first frame loads silently. Playback controls become available when the
+   preview is ready. PyAV decodes the active picture and Qt plays the live mix.
 2. Select **Play** or **Pause**, **Stop** to return to the start, or seek by
    clicking the ruler or dragging the preview slider. The preview position
    and the timeline playhead are synchronized.
-3. Rebuild the preview after an edit. The former preview is invalidated when
-   the project changes. Preview creation runs in the background and can be
-   cancelled using **Cancel render**.
+3. Switch tracks on/off or solo them while the playhead continues. The
+   short audio buffer introduces a small delay for sound changes. Available
+   disabled tracks are prepared in advance. Track state, solo, names and order
+   can change without rebuilding. Rebuild after edits to media, clips or output
+   dimensions. Preview preparation runs in the background and can be cancelled
+   using **Cancel render**. Relink missing media before auditioning that lane.
 4. Choose **Project → Output size…** for 720p, 1080p, 4K, portrait, or square
    output. The current size is shown above the timeline.
 5. Select **Render MP4…** (Ctrl+R), choose an output filename, and wait for
@@ -150,5 +166,5 @@ project file and its source files in the same relative folder structure.
 Missing media are marked in the bin and can be relinked.
 
 Use **Project → Open…** to continue editing a saved timeline. The undo/redo
-history and cached preview are session data; build a new preview when
-reopening a project.
+history, solo audition and cached preview are session data; build a new
+preview when reopening a project. Track enable settings are saved.

@@ -89,7 +89,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
 | Suno Library CLI | [suno-library.py](../suno-library.py) | `suno_mcp`, SQLite, CSV, JSON. |
-| Non-linear Video Editor | [venice-ai-nlve.py](../venice-ai-nlve.py) | `video_editor`, `video_editor_gui`, `music_video`, `qt_theme`, `qt_window`. |
+| Non-linear Video Editor | [venice-ai-nlve.py](../venice-ai-nlve.py) | `video_editor`, `video_editor_preview`, `video_editor_gui`, `music_video`, `qt_theme`, `qt_window`. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
 | Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_timeline`, `audio_timeline_gui`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
@@ -1712,8 +1712,11 @@ highest active visual lane determines the picture. Audio from video and
 audio clips is converted to stereo and mixed with a peak limiter. Subtitles
 from active tracks combine into timed cues.
 
-Set `preview=True` to reduce output dimensions to fit within 640 × 360 and
-use quicker encoder settings. Pass a `threading.Event` to cancel with
+Set `preview=True` to produce a smaller composition MP4 using quicker encoder
+settings. `preview_size(project)` returns the even, aspect-preserving dimensions
+within 640 × 360. `audio_mix_inputs(project, clips, *, silence_input, limit)`
+returns additional FFmpeg inputs and a sample-aligned stereo filter graph;
+`limit=True` enables the final-mix limiter. Pass a `threading.Event` to cancel with
 `OperationCancelled`, and a callable receiving a status string for progress
 updates. Export publishes atomically from a temporary file only after
 successful completion.
@@ -1741,9 +1744,10 @@ program preview, track controls, and clip properties. It commits edits
 through validated project copies for session undo and redo. `TimelineWidget`
 draws the track ruler, clip rectangles and playhead. Its
 `selection_changed(clip_id, track_id)`, `seek_requested(frame)`,
-`move_requested(clip_id, track_id, start)`, and `edit_requested(clip_id)`
+`move_requested(clip_id, track_id, start)`, `edit_requested(clip_id)`,
+`track_toggle_requested(track_id)`, and `track_solo_requested(track_id)`
 signals request operations from the window. `refresh(project, clip_id,
-track_id, playhead)` updates the painted state and `set_zoom(scale)` sets
+track_id, playhead, solo_track="")` updates the painted state and `set_zoom(scale)` sets
 horizontal pixels per second.
 
 `ClipDialog(project, kinds, playhead, selected_track, *, asset=None,
@@ -1751,12 +1755,39 @@ clip=None, generated="", parent=None)` edits clip properties. A successful
 dialog provides the validated `result_clip`. `RenderWorker(project, output,
 preview, parent=None)` is a cancellable QThread with a `progress(str)`
 signal, a cancellation event, and `result` or `error` on completion.
-`PreviewScreen` displays decoded QVideoFrames via `show_frame(video_frame)`
-and preserves the image aspect ratio. `clear_frame(message)` resets the
-display. The window uses QMediaPlayer with QVideoSink and QAudioOutput for
-preview playback. QAudioOutput remains muted while loading the first frame
-and while paused or stopped. Transport controls enable after the first
-frame is displayed. `main()` starts the Qt application.
+`PreviewScreen.show_frame(frame)` presents a Pillow RGB image with its
+aspect ratio preserved; `clear_frame(message)` resets the display.
+`RenderWorker` returns a `TrackPreview` when preparing an interactive
+preview and a `Path` for final MP4 rendering. `main()` starts the Qt application.
+
+### Live track preview
+
+[modules/video_editor_preview.py](../modules/video_editor_preview.py) uses
+PyAV, Pillow, NumPy and Qt's QAudioSink for interactive playback.
+
+- `prepare_track_preview(project, directory, cancel=None, progress=None)`
+  prepares a `TrackPreview` with picture proxies, caption masks and
+  sample-aligned stereo float PCM for all available lanes. The destination
+  directory must not already exist. It is removed on cancellation or error.
+- `TrackPreview.reusable_for(project)` allows enable-state, name and track
+  order changes while media, clips, track IDs and output dimensions match.
+- `active_track_ids(project, solo_track="")` selects enabled lanes or the
+  single temporarily soloed lane, including a disabled lane.
+- `PreviewPictureReader.frame(project, position, active)` decodes the highest
+  active picture and stacks enabled caption overlays in track order. Call
+  `close()` to release the decoder.
+- `PreviewAudioMixer.read(start, count, active)` returns a peak-protected
+  stereo float block at 48 kHz for the selected audio lanes. `reset()`
+  clears limiter history.
+- `LivePreviewPlayer.load(prepared, project, position, solo_track="")`
+  takes ownership of the prepared media and silently displays the requested
+  frame. `play()`, `pause()`, `seek(frame)`, `clear()` control transport
+  and release resources. `update_tracks(project, solo_track="")` switches
+  picture, captions and subsequent audio blocks without restarting the
+  playhead. `frameReady(object)`, `positionChanged(int)`,
+  `playingChanged(bool)`, `errorOccurred(str)` and `warningOccurred(str)`
+  provide UI updates. Solo is a window-session state and is excluded from saved
+  project files and the final renderer.
 
 See the [Non-linear Video Editor user manual](venice-ai-nlve-user-manual.md)
 for the normal interactive workflow.
