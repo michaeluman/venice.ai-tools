@@ -11,12 +11,11 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPixmap
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QSignalBlocker, QThread, Signal
+from PySide6.QtGui import QAction, QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+    QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QSplitter, QTextEdit, QToolBar, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -25,8 +24,11 @@ from PySide6.QtWidgets import (
 from modules.music_video import OperationCancelled
 from modules.qt_theme import theme_palette
 from modules.qt_window import fit_window_to_available_screen
+from modules.video_editor_preview import LivePreviewPlayer, prepare_track_preview
 from modules.video_editor import (
-    Clip, EFFECTS, FPS, TRACK_KINDS, VideoEditorProject, probe_asset,
+    AUDIO_TRACK_KINDS, Clip, DEFAULT_REVERB_DECAY, EFFECTS, FPS, MAX_BALANCE, MAX_GAIN_DB,
+    MAX_REVERB_DECAY, MAX_REVERB_MIX, MIN_GAIN_DB, MIN_REVERB_DECAY, TRACK_KINDS,
+    VideoEditorProject, probe_asset,
     render_project, seconds_to_frames,
 )
 
@@ -61,8 +63,10 @@ class TimelineWidget(QWidget):
     seek_requested = Signal(int)
     move_requested = Signal(str, str, int)
     edit_requested = Signal(str)
+    track_toggle_requested = Signal(str)
+    track_solo_requested = Signal(str)
 
-    HEADER = 140
+    HEADER = 230
     RULER = 34
     ROW = 49
 
@@ -73,17 +77,19 @@ class TimelineWidget(QWidget):
         self.playhead = 0
         self.selected_clip = ""
         self.selected_track = ""
+        self.solo_track = ""
         self.viewport_width = 700
         self.drag = None
         self.ghost = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
 
-    def refresh(self, project, clip_id, track_id, playhead):
+    def refresh(self, project, clip_id, track_id, playhead, solo_track=""):
         """Replace the painted timeline and preserve the current selection and cursor."""
         self.project = project
         self.selected_clip, self.selected_track = clip_id, track_id
         self.playhead = playhead
+        self.solo_track = solo_track
         self._resize_canvas()
         self.update()
 
@@ -107,6 +113,11 @@ class TimelineWidget(QWidget):
     def _track_at(self, y):
         index = int((y - self.RULER) // self.ROW)
         return self.project.tracks[index] if 0 <= index < len(self.project.tracks) else None
+
+    def _track_buttons(self, index):
+        y = self.RULER + index * self.ROW + 8
+        return (QRectF(self.HEADER - 86, y, 38, 24),
+                QRectF(self.HEADER - 44, y, 40, 24))
 
     def _clip_rect(self, track_index, start, end):
         return QRectF(self._x(start) + 1, self.RULER + track_index * self.ROW + 5,
@@ -143,12 +154,22 @@ class TimelineWidget(QWidget):
             painter.fillRect(QRectF(0, y, self.HEADER, self.ROW - 1),
                              QColor("#39434f" if track.id == self.selected_track else "#262a30"))
             painter.fillRect(QRectF(6, y + 9, 4, self.ROW - 18), QColor(LANE_COLORS[track.kind]))
-            painter.setPen(QColor("#e1e6ee" if track.enabled else "#818791"))
-            text = painter.fontMetrics().elidedText(track.name, Qt.ElideRight, self.HEADER - 22)
-            painter.drawText(QRectF(17, y + 3, self.HEADER - 22, 23), Qt.AlignVCenter, text)
+            audible = track.id == self.solo_track if self.solo_track else track.enabled
+            painter.setPen(QColor("#e1e6ee" if audible else "#818791"))
+            text = painter.fontMetrics().elidedText(track.name, Qt.ElideRight, self.HEADER - 106)
+            painter.drawText(QRectF(17, y + 3, self.HEADER - 106, 23), Qt.AlignVCenter, text)
             painter.setPen(QColor("#929caa"))
-            painter.drawText(QRectF(17, y + 24, self.HEADER - 22, 16), Qt.AlignVCenter,
+            painter.drawText(QRectF(17, y + 24, self.HEADER - 106, 16), Qt.AlignVCenter,
+                             "Solo" if track.id == self.solo_track else
                              KIND_NAMES[track.kind] if track.enabled else "Disabled")
+            toggle, solo = self._track_buttons(index)
+            for rect, label, selected in ((toggle, "On" if track.enabled else "Off", track.enabled),
+                                           (solo, "Solo", track.id == self.solo_track)):
+                painter.setBrush(QColor("#527d58" if selected else "#30343b"))
+                painter.setPen(QColor("#b4c4d1"))
+                painter.drawRoundedRect(rect, 3, 3)
+                painter.setPen(QColor("#ffffff"))
+                painter.drawText(rect, Qt.AlignCenter, label)
             painter.setPen(QColor("#30343b"))
             painter.drawLine(QPointF(self.HEADER, y + self.ROW - 1),
                              QPointF(self.width(), y + self.ROW - 1))
@@ -159,12 +180,28 @@ class TimelineWidget(QWidget):
                 if not rect.intersects(QRectF(event.rect())):
                     continue
                 color = QColor(LANE_COLORS[track.kind])
-                if not track.enabled:
+                if not audible:
                     color = color.darker(180)
                 painter.setBrush(color)
                 painter.setPen(QPen(QColor("#f5d78e" if clip.id == self.selected_clip else color.lighter(130)),
                                     2 if clip.id == self.selected_clip else 1))
                 painter.drawRoundedRect(rect, 4, 4)
+                painter.setBrush(QColor(15, 20, 24, 110))
+                painter.setPen(Qt.NoPen)
+                if clip.fade_in_frames and rect.width() > 4:
+                    width = min(rect.width() - 2, clip.fade_in_frames * self.scale / FPS)
+                    painter.drawPolygon(QPolygonF([
+                        QPointF(rect.left() + 1, rect.top() + 1),
+                        QPointF(rect.left() + 1, rect.bottom() - 1),
+                        QPointF(rect.left() + width, rect.top() + 1),
+                    ]))
+                if clip.fade_out_frames and rect.width() > 4:
+                    width = min(rect.width() - 2, clip.fade_out_frames * self.scale / FPS)
+                    painter.drawPolygon(QPolygonF([
+                        QPointF(rect.right() - width, rect.top() + 1),
+                        QPointF(rect.right() - 1, rect.top() + 1),
+                        QPointF(rect.right() - 1, rect.bottom() - 1),
+                    ]))
                 if rect.width() > 18:
                     painter.save()
                     painter.setClipRect(rect.adjusted(4, 1, -4, -1))
@@ -174,8 +211,13 @@ class TimelineWidget(QWidget):
                     painter.drawText(QRectF(rect.x() + 6, rect.y() + 2, rect.width() - 12, 19),
                                      Qt.AlignVCenter, label)
                     painter.setPen(QColor("#e0e6ed"))
+                    duration_text = f"{clip.duration / FPS:.2f}s"
+                    if clip.reverb_mix:
+                        duration_text += "  Reverb"
+                    duration_text = painter.fontMetrics().elidedText(duration_text, Qt.ElideRight,
+                                                                    max(0, int(rect.width() - 12)))
                     painter.drawText(QRectF(rect.x() + 6, rect.y() + 20, rect.width() - 12, 16),
-                                     Qt.AlignVCenter, f"{clip.duration / FPS:.2f}s")
+                                     Qt.AlignVCenter, duration_text)
                     painter.restore()
         if self.ghost:
             clip, track, start = self.ghost
@@ -200,6 +242,14 @@ class TimelineWidget(QWidget):
                 self.seek_requested.emit(self._frame(point.x()))
             return
         track = self._track_at(point.y())
+        if track and point.x() < self.HEADER:
+            toggle, solo = self._track_buttons(self.project.tracks.index(track))
+            if toggle.contains(point):
+                self.track_toggle_requested.emit(track.id)
+                return
+            if solo.contains(point):
+                self.track_solo_requested.emit(track.id)
+                return
         clip = self._clip_at(point, track)
         self.selection_changed.emit(clip.id if clip else "", track.id if track else self.selected_track)
         if clip:
@@ -318,15 +368,38 @@ class ClipDialog(QDialog):
         self.use_audio = QCheckBox("Include source audio")
         self.use_audio.setChecked(clip.use_audio if clip else True)
         self.gain = QDoubleSpinBox()
-        self.gain.setRange(-60, 12)
+        self.gain.setRange(MIN_GAIN_DB, MAX_GAIN_DB)
         self.gain.setDecimals(1)
         self.gain.setSuffix(" dB")
         self.gain.setValue(clip.gain_db if clip else 0)
+        self.fade_in = _seconds_spin(clip.fade_in_frames if clip else 0)
+        self.fade_out = _seconds_spin(clip.fade_out_frames if clip else 0)
+        self.reverb_mix = QDoubleSpinBox()
+        self.reverb_mix.setRange(0, MAX_REVERB_MIX)
+        self.reverb_mix.setDecimals(1)
+        self.reverb_mix.setSuffix(" %")
+        self.reverb_mix.setValue(clip.reverb_mix if clip else 0)
+        self.reverb_decay = QDoubleSpinBox()
+        self.reverb_decay.setRange(MIN_REVERB_DECAY, MAX_REVERB_DECAY)
+        self.reverb_decay.setDecimals(1)
+        self.reverb_decay.setSingleStep(0.1)
+        self.reverb_decay.setSuffix(" s")
+        self.reverb_decay.setValue(clip.reverb_decay if clip else DEFAULT_REVERB_DECAY)
         if asset and asset.audio_stream is not None:
             form.addRow(self.use_audio)
             form.addRow("Audio gain", self.gain)
-            self.use_audio.toggled.connect(self.gain.setEnabled)
-            self.gain.setEnabled(self.use_audio.isChecked())
+            form.addRow("Fade in", self.fade_in)
+            form.addRow("Fade out", self.fade_out)
+            form.addRow("Reverb mix", self.reverb_mix)
+            form.addRow("Reverb decay", self.reverb_decay)
+            self.fade_in.setToolTip("Ramp up audio from the start of this clip.")
+            self.fade_out.setToolTip("Ramp down audio at the end of this clip.")
+            self.reverb_mix.setToolTip("Dry/wet room reverb mix; 0% bypasses reverb.")
+            self.duration.valueChanged.connect(self._limit_fades)
+            self.use_audio.toggled.connect(self._refresh_audio_effects)
+            self.reverb_mix.valueChanged.connect(self._refresh_audio_effects)
+            self._limit_fades(self.duration.value())
+            self._refresh_audio_effects()
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.setStyleSheet("color: #ff9b93;")
@@ -336,6 +409,16 @@ class ClipDialog(QDialog):
         buttons.accepted.connect(self._accept_clip)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
+
+    def _limit_fades(self, duration):
+        self.fade_in.setMaximum(duration)
+        self.fade_out.setMaximum(duration)
+
+    def _refresh_audio_effects(self, *_args):
+        enabled = self.use_audio.isChecked()
+        for widget in (self.gain, self.fade_in, self.fade_out, self.reverb_mix):
+            widget.setEnabled(enabled)
+        self.reverb_decay.setEnabled(enabled and self.reverb_mix.value() > 0)
 
     def _choose_color(self):
         color = QColorDialog.getColor(QColor(self.color.text()), self, "Screen color")
@@ -356,6 +439,9 @@ class ClipDialog(QDialog):
                 asset_id=self.asset.id if self.asset else "", effect=self.effect.currentText(),
                 text=self.text.toPlainText().strip(), color=self.color.text().strip(),
                 gain_db=self.gain.value(), use_audio=self.use_audio.isChecked(),
+                fade_in_frames=seconds_to_frames(self.fade_in.value()),
+                fade_out_frames=seconds_to_frames(self.fade_out.value()),
+                reverb_mix=self.reverb_mix.value(), reverb_decay=self.reverb_decay.value(),
             )
             candidate = copy.deepcopy(self.project)
             candidate.put_clip(clip)
@@ -364,6 +450,74 @@ class ClipDialog(QDialog):
             return
         self.result_clip = clip
         self.accept()
+
+
+class MixerChannel(QGroupBox):
+    """Fader and stereo balance controls for one audio-capable timeline lane."""
+
+    mix_changed = Signal(str, float, float)
+
+    def __init__(self, track, parent=None):
+        super().__init__(track.name, parent)
+        self.track_id = track.id
+        form = QFormLayout(self)
+        self.gain_slider, self.gain_spin = self._control(form, "Volume", MIN_GAIN_DB, MAX_GAIN_DB, " dB")
+        self.balance_slider, self.balance_spin = self._control(form, "Balance", -MAX_BALANCE, MAX_BALANCE, " %")
+        self.balance_spin.setToolTip("−100 left, 0 center, +100 right")
+        self.balance_slider.setToolTip("Left / right stereo balance")
+        self.gain_slider.valueChanged.connect(self._gain_slider_changed)
+        self.balance_slider.valueChanged.connect(self._balance_slider_changed)
+        self.gain_spin.valueChanged.connect(self._spin_changed)
+        self.balance_spin.valueChanged.connect(self._spin_changed)
+        reset = QPushButton("Reset")
+        reset.clicked.connect(self._reset)
+        form.addRow(reset)
+        self.set_track(track)
+
+    def _control(self, form, label, low, high, suffix):
+        slider = QSlider(Qt.Horizontal)
+        slider.setRange(int(low * 10), int(high * 10))
+        slider.setSingleStep(10)
+        spin = QDoubleSpinBox()
+        spin.setRange(low, high)
+        spin.setDecimals(1)
+        spin.setSingleStep(1)
+        spin.setSuffix(suffix)
+        spin.setKeyboardTracking(False)
+        row = QHBoxLayout()
+        row.addWidget(slider, 1)
+        row.addWidget(spin)
+        form.addRow(label, row)
+        return slider, spin
+
+    def _gain_slider_changed(self, value):
+        self.gain_spin.setValue(value / 10)
+
+    def _balance_slider_changed(self, value):
+        self.balance_spin.setValue(value / 10)
+
+    def _spin_changed(self, _value):
+        self._set_values(self.gain_spin.value(), self.balance_spin.value())
+        self._emit_mix()
+
+    def _emit_mix(self):
+        self.mix_changed.emit(self.track_id, self.gain_spin.value(), self.balance_spin.value())
+
+    def _reset(self):
+        self._set_values(0, 0)
+        self._emit_mix()
+
+    def _set_values(self, gain, balance):
+        for slider, spin, value in ((self.gain_slider, self.gain_spin, gain),
+                                    (self.balance_slider, self.balance_spin, balance)):
+            with QSignalBlocker(slider), QSignalBlocker(spin):
+                slider.setValue(round(value * 10))
+                spin.setValue(value)
+
+    def set_track(self, track):
+        """Refresh saved settings without triggering a new mixer edit."""
+        self.setTitle(track.name)
+        self._set_values(track.gain_db, track.balance)
 
 
 class RenderWorker(QThread):
@@ -383,8 +537,12 @@ class RenderWorker(QThread):
     def run(self):
         """Render the immutable project snapshot and retain the result or diagnostic."""
         try:
-            self.result = render_project(self.project, self.output, self.cancel_event,
-                                         self.progress.emit, preview=self.preview)
+            if self.preview:
+                self.result = prepare_track_preview(self.project, self.output, self.cancel_event,
+                                                    self.progress.emit)
+            else:
+                self.result = render_project(self.project, self.output, self.cancel_event,
+                                             self.progress.emit)
         except OperationCancelled:
             self.error = "Render cancelled."
         except Exception as exc:
@@ -409,13 +567,11 @@ class PreviewScreen(QLabel):
         self.frame = QPixmap()
         self.setText(message)
 
-    def show_frame(self, video_frame):
-        """Display the latest valid frame produced by the media player."""
-        if video_frame.isValid():
-            image = video_frame.toImage()
-            if not image.isNull():
-                self.frame = QPixmap.fromImage(image)
-                self._fit()
+    def show_frame(self, frame):
+        """Display a composed RGB preview frame while preserving its aspect ratio."""
+        image = QImage(frame.tobytes(), frame.width, frame.height, frame.width * 3, QImage.Format_RGB888)
+        self.frame = QPixmap.fromImage(image.copy())
+        self._fit()
 
     def _fit(self):
         if not self.frame.isNull():
@@ -446,22 +602,17 @@ class VideoEditorWindow(QMainWindow):
         self.worker = None
         self.preview_directory = tempfile.TemporaryDirectory(prefix="venice-nlve-preview-")
         self.preview_ready = False
-        self.preview_loading = False
-        self.preview_path = Path(self.preview_directory.name) / "preview.mp4"
+        self.preview_path = Path(self.preview_directory.name) / "tracks"
+        self.solo_track = ""
         self.setWindowTitle("Non-linear Video Editor")
         self.resize(1350, 840)
-        self.player = QMediaPlayer(self)
-        self.audio_output = QAudioOutput(self)
-        self.audio_output.setVolume(0.8)
-        self.player.setAudioOutput(self.audio_output)
-        self.video_sink = QVideoSink(self)
-        self.player.setVideoSink(self.video_sink)
+        self.player = LivePreviewPlayer(self)
         self._build_ui()
-        self.video_sink.videoFrameChanged.connect(self._preview_frame)
+        self.player.frameReady.connect(self.screen.show_frame)
         self.player.positionChanged.connect(self._player_position)
-        self.player.playbackStateChanged.connect(self._playback_state)
-        self.player.mediaStatusChanged.connect(self._media_status)
+        self.player.playingChanged.connect(self._playback_state)
         self.player.errorOccurred.connect(self._playback_error)
+        self.player.warningOccurred.connect(self.status.setText)
         self._refresh()
         if project_path is not None:
             self._load_project(project_path)
@@ -504,7 +655,9 @@ class VideoEditorWindow(QMainWindow):
         bar.addSeparator()
         self._action(lane_menu, "Add track…", self._add_track, toolbar=bar)
         self._action(lane_menu, "Rename track…", self._rename_track)
-        self._action(lane_menu, "Enable / disable track", self._toggle_track)
+        self._action(lane_menu, "Enable / disable track", lambda: self._toggle_track())
+        self.solo_action = self._action(lane_menu, "Solo selected track", lambda: self._toggle_solo())
+        self.clear_solo_action = self._action(lane_menu, "Clear solo", self._clear_solo)
         self._action(lane_menu, "Move track up", lambda: self._reorder_track(-1))
         self._action(lane_menu, "Move track down", lambda: self._reorder_track(1))
         self._action(lane_menu, "Remove track", self._remove_track)
@@ -632,6 +785,8 @@ class VideoEditorWindow(QMainWindow):
         self.timeline.seek_requested.connect(self._seek)
         self.timeline.move_requested.connect(self._move)
         self.timeline.edit_requested.connect(self._edit_clip)
+        self.timeline.track_toggle_requested.connect(self._toggle_track)
+        self.timeline.track_solo_requested.connect(self._toggle_solo)
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.timeline)
         self.scroll.setWidgetResizable(False)
@@ -650,6 +805,55 @@ class VideoEditorWindow(QMainWindow):
         self.cancel_button.hide()
         status_row.addWidget(self.cancel_button)
         layout.addLayout(status_row)
+
+        self.mixer_dock = QDockWidget("Audio Mixer", self)
+        self.mixer_dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+        self.mixer_scroll = QScrollArea()
+        self.mixer_scroll.setWidgetResizable(True)
+        self.mixer_scroll.setMinimumWidth(310)
+        self.mixer_dock.setWidget(self.mixer_scroll)
+        self.mixer_channels = None
+        self.addDockWidget(Qt.RightDockWidgetArea, self.mixer_dock)
+        self.mixer_dock.hide()
+        self.mixer_action = QAction("Audio Mixer", self)
+        self.mixer_action.setCheckable(True)
+        self.mixer_action.toggled.connect(self.mixer_dock.setVisible)
+        self.mixer_dock.visibilityChanged.connect(self._mixer_visibility_changed)
+        lane_menu.addAction(self.mixer_action)
+        bar.addAction(self.mixer_action)
+
+    def _mixer_visibility_changed(self, visible):
+        with QSignalBlocker(self.mixer_action):
+            self.mixer_action.setChecked(visible)
+
+    def _refresh_mixer(self):
+        tracks = [track for track in self.project.tracks if track.kind in AUDIO_TRACK_KINDS]
+        if self.mixer_channels is None or list(self.mixer_channels) != [track.id for track in tracks]:
+            content = QWidget()
+            layout = QVBoxLayout(content)
+            self.mixer_channels = {}
+            for track in tracks:
+                channel = MixerChannel(track)
+                channel.mix_changed.connect(self._set_track_mix)
+                layout.addWidget(channel)
+                self.mixer_channels[track.id] = channel
+            if not tracks:
+                layout.addWidget(QLabel("Add an audio or video track to mix."))
+            layout.addStretch()
+            self.mixer_scroll.setWidget(content)
+        else:
+            for track in tracks:
+                self.mixer_channels[track.id].set_track(track)
+
+    def _set_track_mix(self, track_id, gain_db, balance):
+        if self.worker:
+            return
+        track = self.project.track(track_id)
+        candidate = copy.deepcopy(self.project)
+        candidate.tracks = [replace(t, gain_db=gain_db, balance=balance) if t.id == track_id else t
+                            for t in candidate.tracks]
+        self._commit(candidate, status=f"{track.name}: {gain_db:+.1f} dB, balance {balance:+.1f}%.",
+                     refresh=self._refresh_mixer_edit)
 
     def _selected_asset(self):
         item = self.assets.currentItem()
@@ -677,6 +881,22 @@ class VideoEditorWindow(QMainWindow):
             if asset.id == asset_id:
                 self.assets.setCurrentItem(item)
         self.bin_summary.setText(f"{len(self.project.assets)} assets  •  Double-click to place")
+        self._refresh_mixer_edit()
+        self.timeline.viewport_width = max(1, self.scroll.viewport().width())
+        self.timeline.refresh(self.project, self.selected_clip, self.selected_track, self.playhead, self.solo_track)
+        self._refresh_time()
+        self.preview_slider.setMaximum(self.project.duration)
+        transport_ready = self.preview_ready and not self.worker
+        self.play_button.setEnabled(transport_ready)
+        self.stop_button.setEnabled(transport_ready)
+        self.preview_slider.setEnabled(transport_ready)
+        self.build_preview.setEnabled(bool(self.project.duration) and not self.worker)
+        self.render_button.setEnabled(bool(self.project.duration) and not self.worker)
+        self.ripple_button.setEnabled(bool(self.project.duration) and not self.worker)
+        self.clear_solo_action.setEnabled(bool(self.solo_track) and not self.worker)
+
+    def _refresh_mixer_edit(self):
+        self.timeline.project = self.project
         name = self.project_file.stem.removesuffix(".nlve") if self.project_file else "Untitled project"
         dirty = self.project != self.saved_project
         self.project_summary.setText(f"{name}{' *' if dirty else ''}    |    "
@@ -684,18 +904,9 @@ class VideoEditorWindow(QMainWindow):
                                      f"    |    {_timecode(self.project.duration)}")
         self.setWindowTitle(f"{name}{' *' if dirty else ''} — Non-linear Video Editor")
         self._refresh_selection()
+        self._refresh_mixer()
         self.undo_action.setEnabled(bool(self.undo_stack) and not self.worker)
         self.redo_action.setEnabled(bool(self.redo_stack) and not self.worker)
-        self.timeline.viewport_width = max(1, self.scroll.viewport().width())
-        self.timeline.refresh(self.project, self.selected_clip, self.selected_track, self.playhead)
-        self._refresh_time()
-        self.preview_slider.setMaximum(self.project.duration)
-        self.play_button.setEnabled(self.preview_ready and not self.worker)
-        self.stop_button.setEnabled(self.preview_ready and not self.worker)
-        self.preview_slider.setEnabled(self.preview_ready and not self.worker)
-        self.build_preview.setEnabled(bool(self.project.duration) and not self.worker)
-        self.render_button.setEnabled(bool(self.project.duration) and not self.worker)
-        self.ripple_button.setEnabled(bool(self.project.duration) and not self.worker)
 
     def _refresh_selection(self):
         clip = self.project.clip(self.selected_clip)
@@ -703,7 +914,13 @@ class VideoEditorWindow(QMainWindow):
             track = self.project.track(clip.track_id)
             self.details_title.setText(self.project.clip_name(clip))
             asset = self.project.asset(clip.asset_id)
-            audio = f"\nAudio: {clip.gain_db:+.1f} dB" if clip.use_audio else "\nAudio: disabled"
+            audio = "\nAudio: disabled"
+            if clip.use_audio:
+                audio = (f"\nClip gain: {clip.gain_db:+.1f} dB"
+                         f"\nFades: {clip.fade_in_frames / FPS:.3f} / {clip.fade_out_frames / FPS:.3f} s"
+                         f"\nReverb: {clip.reverb_mix:g}%"
+                         f"\nTrack gain: {track.gain_db:+.1f} dB"
+                         f"\nBalance: {track.balance:+.1f}%")
             self.details.setText(f"Track: {track.name}\nStart: {clip.start / FPS:.3f} s\n"
                                  f"Duration: {clip.duration / FPS:.3f} s\nEnd: {clip.end / FPS:.3f} s\n"
                                  f"Source in: {clip.source_in / FPS:.3f} s\nEffect: {clip.effect}"
@@ -720,7 +937,7 @@ class VideoEditorWindow(QMainWindow):
     def _error(self, message):
         QMessageBox.warning(self, "Non-linear Video Editor", str(message))
 
-    def _commit(self, candidate, *, clip_id=None, track_id=None, status="Timeline updated."):
+    def _commit(self, candidate, *, clip_id=None, track_id=None, status="Timeline updated.", refresh=None):
         try:
             candidate.validate()
         except ValueError as exc:
@@ -735,23 +952,34 @@ class VideoEditorWindow(QMainWindow):
             self.selected_clip = clip_id
         if track_id is not None:
             self.selected_track = track_id
-        self._invalidate_preview()
+        self._update_preview()
         self.status.setText(status)
-        self._refresh()
+        (refresh or self._refresh)()
         return True
+
+    def _update_preview(self):
+        if self.solo_track and not any(t.id == self.solo_track for t in self.project.tracks):
+            self.solo_track = ""
+        if self.preview_ready and self.player.prepared.reusable_for(self.project):
+            try:
+                self.player.update_tracks(self.project, self.solo_track)
+                return
+            except (ValueError, FileNotFoundError) as exc:
+                self._invalidate_preview()
+                self._error(exc)
+                return
+        self._invalidate_preview()
 
     def _invalidate_preview(self):
         self.preview_ready = False
-        self.preview_loading = False
-        self.player.stop()
-        self.player.setSource(QUrl())
+        self.player.clear()
         self.screen.clear_frame("Build a preview to play the current timeline.")
 
     def _undo(self):
         if self.undo_stack:
             self.redo_stack.append(self.project)
             self.project = self.undo_stack.pop()
-            self._invalidate_preview()
+            self._update_preview()
             self.status.setText("Edit undone.")
             self._refresh()
 
@@ -759,7 +987,7 @@ class VideoEditorWindow(QMainWindow):
         if self.redo_stack:
             self.undo_stack.append(self.project)
             self.project = self.redo_stack.pop()
-            self._invalidate_preview()
+            self._update_preview()
             self.status.setText("Edit redone.")
             self._refresh()
 
@@ -775,6 +1003,7 @@ class VideoEditorWindow(QMainWindow):
         self.project = project
         self.saved_project = copy.deepcopy(project)
         self.project_file = path
+        self.solo_track = ""
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.selected_clip = ""
@@ -1019,12 +1248,26 @@ class VideoEditorWindow(QMainWindow):
                 candidate.tracks = [replace(t, name=name.strip()) if t.id == track.id else t for t in candidate.tracks]
                 self._commit(candidate)
 
-    def _toggle_track(self):
-        track = self._current_track()
+    def _toggle_track(self, track_id=None):
+        track = self.project.track(track_id) if track_id else self._current_track()
         if track:
             candidate = copy.deepcopy(self.project)
             candidate.tracks = [replace(t, enabled=not t.enabled) if t.id == track.id else t for t in candidate.tracks]
             self._commit(candidate, status=f"{track.name} {'disabled' if track.enabled else 'enabled'}.")
+
+    def _toggle_solo(self, track_id=None):
+        track = self.project.track(track_id) if track_id else self._current_track()
+        if track:
+            self.solo_track = "" if self.solo_track == track.id else track.id
+            self._update_preview()
+            self.status.setText(f"Solo: {track.name}" if self.solo_track else "Solo cleared.")
+            self._refresh()
+
+    def _clear_solo(self):
+        self.solo_track = ""
+        self._update_preview()
+        self.status.setText("Solo cleared.")
+        self._refresh()
 
     def _reorder_track(self, direction):
         track = self._current_track()
@@ -1126,7 +1369,7 @@ class VideoEditorWindow(QMainWindow):
         if self.preview_ready:
             if self.playhead > self.project.duration:
                 self.player.pause()
-            self.player.setPosition(round(min(self.playhead, self.project.duration) * 1000 / FPS))
+            self.player.seek(min(self.playhead, self.project.duration))
 
     def _zoom(self, scale):
         self.timeline.viewport_width = max(1, self.scroll.viewport().width())
@@ -1139,45 +1382,30 @@ class VideoEditorWindow(QMainWindow):
         self._zoom(scale)
         self.scroll.horizontalScrollBar().setValue(0)
 
-    def _player_position(self, position):
-        if self.preview_ready and not self.preview_loading and self.playhead <= self.project.duration:
-            self.playhead = min(self.project.duration, round(position * FPS / 1000))
-            self.timeline.playhead = self.playhead
+    def _player_position(self, frame):
+        if self.preview_ready and self.playhead <= self.project.duration:
+            self.playhead = frame
+            self.timeline.playhead = frame
             self.timeline.update()
             self._refresh_time()
-            if self.player.playbackState() == QMediaPlayer.PlayingState:
-                x = int(self.timeline._x(self.playhead))
+            if self.player.playing:
+                x = int(self.timeline._x(frame))
                 scrollbar = self.scroll.horizontalScrollBar()
                 if x < scrollbar.value() or x > scrollbar.value() + self.scroll.viewport().width() - 40:
                     scrollbar.setValue(max(0, x - self.timeline.HEADER))
 
-    def _playback_state(self, state):
-        self.play_button.setText("Pause" if state == QMediaPlayer.PlayingState else "Play")
+    def _playback_state(self, playing):
+        self.play_button.setText("Pause" if playing else "Play")
 
-    def _media_status(self, state):
-        if self.preview_ready and self.preview_loading and state == QMediaPlayer.LoadedMedia:
-            frame = min(self.playhead, max(0, self.project.duration - 1))
-            self.player.setPosition(round(frame * 1000 / FPS))
-            # Start decoding and pause on the first displayed frame.
-            self.player.play()
-
-    def _preview_frame(self, frame):
-        if self.preview_ready and frame.isValid():
-            self.screen.show_frame(frame)
-            if self.preview_loading:
-                self.preview_loading = False
-                self.player.pause()
-
-    def _playback_error(self, error, message):
-        if self.preview_ready and error != QMediaPlayer.NoError:
-            self.preview_ready = self.preview_loading = False
-            self.screen.clear_frame("Preview playback failed.")
-            self.status.setText(f"Preview playback: {message}")
-            self._refresh()
+    def _playback_error(self, message):
+        self._invalidate_preview()
+        self.screen.clear_frame("Preview playback failed.")
+        self.status.setText(f"Preview playback: {message}")
+        self._refresh()
 
     def _toggle_play(self):
         if self.preview_ready:
-            if self.player.playbackState() == QMediaPlayer.PlayingState:
+            if self.player.playing:
                 self.player.pause()
             else:
                 if self.playhead >= self.project.duration:
@@ -1219,6 +1447,7 @@ class VideoEditorWindow(QMainWindow):
         for toolbar in self.findChildren(QToolBar):
             toolbar.setEnabled(False)
         self.vertical.setEnabled(False)
+        self.mixer_dock.setEnabled(False)
         self.cancel_button.show()
         self.status.setText("Preparing preview…" if preview else "Preparing final render…")
         self.worker.start()
@@ -1236,15 +1465,17 @@ class VideoEditorWindow(QMainWindow):
         for toolbar in self.findChildren(QToolBar):
             toolbar.setEnabled(True)
         self.vertical.setEnabled(True)
+        self.mixer_dock.setEnabled(True)
         self.cancel_button.hide()
         self.cancel_button.setEnabled(True)
         if worker.result:
             if worker.preview:
-                self.screen.clear_frame("Loading preview…")
-                self.preview_ready = True
-                self.preview_loading = True
-                self.player.setSource(QUrl.fromLocalFile(str(worker.result)))
-                self.status.setText("Preview ready. Press Play or seek on the timeline.")
+                try:
+                    self.player.load(worker.result, self.project, self.playhead, self.solo_track)
+                    self.preview_ready = True
+                    self.status.setText("Preview ready. Play or switch tracks live.")
+                except Exception as exc:
+                    self._playback_error(str(exc))
             else:
                 self.status.setText(f"Rendered {worker.result}")
         elif worker.error:

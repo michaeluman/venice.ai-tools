@@ -58,7 +58,10 @@ continues to use that mix.
    **Open NLVE Timeline**. The first time you open it, NLVE gets an audio clip
    that starts at zero. Reopening that mix opens the same timeline.
 2. Add stills, video, or title cards in the [Non-linear Video Editor](venice-ai-nlve-user-manual.md).
-   Files imported from outside the production are copied into it.
+   Files imported from outside the production are copied into it. Use the
+   NLVE Audio Mixer to balance the published mix against other timeline
+   recordings, and set per-clip fades or reverb if needed. These edits apply
+   to the timeline and video export; the published WAV revision is preserved.
 3. Use **Clips → View Production Lyrics…** to read the imported lyrics.
    Create **Subtitle…** clips in NLVE or import a timed SRT from the **Clips**
    menu. Lyrics
