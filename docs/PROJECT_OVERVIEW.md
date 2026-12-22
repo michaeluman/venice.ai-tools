@@ -51,6 +51,12 @@ ready to review and share.
    subtitle cues, design a title card, and render an MP4 with FFmpeg using the
    original soundtrack and optional on-screen lyrics.
 
+The **Suno Music Project** can also generate drum accompaniment from a guitar WAV.
+It imports the original recording, requests a Suno cover and drum stem, and aligns
+the separate drum WAV to the guitar's timeline. The project saves intermediate
+files so alignment can be revised without repeating generation. See the
+[guitar-to-drums workflow](suno-ai-music-project-user-manual.md#generate-drums-from-a-guitar-recording).
+
 ![Suno Music Project showing an editable song draft, generation history and two downloaded takes](../images/suno-music-project/09-completed-project.png)
 
 *The Suno Music Project keeps songwriting, alternate performances, and file

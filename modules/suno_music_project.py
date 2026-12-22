@@ -360,31 +360,21 @@ async def fetch_audio(url, destination, format, cancel):
             temporary.unlink(missing_ok=True)
 
 
-async def _download(session, project, record, index, clip, format, cancel, approve, progress):
-    destination = project.destination(record, index, clip, format)
-    if valid_audio_file(destination, format):
-        clip["outputs"][format] = {"status": "complete", "path": stored_project_path(destination, project.paths.root)}
-        project.save()
-        return
-    arguments = {"id": clip["id"], "format": format}
+async def request_audio_download(session, clip_id, format, title, cancel, approve):
+    """Request Suno's signed download URL, or return None if a credit is declined."""
+    arguments = {"id": clip_id, "format": format}
     confirmed = False
     while True:
         _check_cancel(cancel)
         response = await call_suno(session, "audio-download", arguments)
         if response.get("url"):
-            progress(f"Downloading take {index} ({format.upper()})…")
-            await fetch_audio(response["url"], destination, format, cancel)
-            clip["outputs"][format] = {"status": "complete", "path": stored_project_path(destination, project.paths.root)}
-            project.save()
-            return
+            return response["url"]
         status = response.get("status")
         if status == "requires_credit" or response.get("requires_credit") is True:
             if confirmed:
                 raise RuntimeError("Suno still requires a download credit after confirmation. Resume to retry.")
-            if not approve(clip.get("title") or f"Take {index}", format):
-                clip["outputs"][format] = {"status": "requires_credit"}
-                project.save()
-                return
+            if not approve(title, format):
+                return None
             arguments["confirm"] = True
             confirmed = True
         elif status == "processing" or response.get("processing") is True:
@@ -392,6 +382,21 @@ async def _download(session, project, record, index, clip, format, cancel, appro
             await _wait(cancel, 2)
         else:
             raise RuntimeError(str(response.get("message") or response.get("error") or f"Unexpected download status: {status}"))
+
+
+async def _download(session, project, record, index, clip, format, cancel, approve, progress):
+    destination = project.destination(record, index, clip, format)
+    if not valid_audio_file(destination, format):
+        url = await request_audio_download(session, clip["id"], format, clip.get("title") or f"Take {index}",
+                                           cancel, approve)
+        if not url:
+            clip["outputs"][format] = {"status": "requires_credit"}
+            project.save()
+            return
+        progress(f"Downloading take {index} ({format.upper()})…")
+        await fetch_audio(url, destination, format, cancel)
+    clip["outputs"][format] = {"status": "complete", "path": stored_project_path(destination, project.paths.root)}
+    project.save()
 
 
 async def run_generation(project, record, cancel, approve, progress):

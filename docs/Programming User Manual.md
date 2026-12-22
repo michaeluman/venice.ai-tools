@@ -1242,6 +1242,7 @@ Each generation record contains a sequential number, creation/update times, stat
 | `await call_suno(session, name, arguments=None)` | Calls a named MCP tool with arguments and returns decoded data through `result_data()`. |
 | `await account_models(cancel=None)` | Connects to the account, calls the usage tool and returns its allowed model labels. |
 | `valid_audio_file(path, format)` | Checks the MP3 or RIFF/RF64 WAV file signature and returns a boolean. |
+| `await request_audio_download(session, clip_id, format, title, cancel, approve)` | Returns a signed Suno download URL or `None` when the user declines a required download credit. |
 | `await fetch_audio(url, destination, format, cancel)` | Streams an HTTPS download to a temporary file, checks cancellation and the audio signature, then atomically installs the completed audio. The destination must be a `Path` whose parent exists. |
 | `await run_generation(project, record, cancel, approve, progress)` | Submits or resumes a saved request, waits for the returned clips and downloads requested audio formats. Updates the project at each stage. |
 
@@ -1266,6 +1267,27 @@ A resumed request with stored clip IDs continues retrieving those clips. A submi
 | `_check_cancel(cancel)`, `await _wait(cancel, seconds)` | Coordinate cancellation checks and pauses between service requests. |
 | `await _download(session, project, record, index, clip, format, cancel, approve, progress)` | Handles per-take format requests, optional credit approval, download reuse and persisted output state. |
 | `_write_lyrics_export(directory, filename, text, saved_path=None, previous_digest=None)` | Publishes lyric exports while preserving unrelated files and uses the prior content digest to identify an owned previous export. |
+
+### Guitar-to-drums jobs
+
+Source file [modules/suno_guitar_drums.py](../modules/suno_guitar_drums.py).
+
+| Signature | Behavior |
+| --- | --- |
+| `import_guitar(project, source)` | Validates and copies a WAV into the project, then returns its saved job dictionary. |
+| `guitar_drum_paths(project, record)` | Returns the local job directory, guitar WAV, downloaded stem MP3 and aligned drum WAV as project-owned paths. |
+| `parse_alignment(guitar_times, drum_times)` | Parses matching comma-separated seconds into `(drum_seconds, guitar_seconds)` pairs. Both fields can be blank for automatic alignment. |
+| `match_downbeats(guitar, cover)` | Pairs downbeats from the Suno analysis responses and raises `AlignmentNeeded` when the grids cannot be paired. |
+| `render_aligned_drums(guitar, stem, output, pairs, cancel)` | Uses FFmpeg to stretch between anchors and pads or trims the stereo WAV to the guitar's exact frame count at its sample rate. |
+| `await run_guitar_drums(project, record, cancel, approve, progress, *, anchors=None)` | Runs or resumes a guitar-to-drums job with the same callbacks as `run_generation()`. Pass matching beat pairs for manual alignment or an empty list to use automatic alignment. The default reuses saved anchors when present. |
+
+The optional `guitar_drums` manifest array preserves compatibility with existing
+version-2 projects. Each entry stores its recording ID, display name, duration,
+style, Suno upload and generation IDs, request timestamps, anchors and status.
+The cover and stem requests have separate durable idempotency keys. A cached raw
+stem and manual anchors allow offline rendering. Inspect the job status after
+the coroutine returns. A `needs_alignment` result means a local stem is available
+but automatic alignment could not finish.
 
 ### Example — prepare a project and pending generation locally
 
@@ -1467,6 +1489,7 @@ The offscreen Qt platform allows GUI tests to run without a visible display. Med
 | [test_project_wizard.py](../tests/test_project_wizard.py) | Offscreen Qt project creation, opening and renderer/media settings. |
 | [test_qt_window.py](../tests/test_qt_window.py) | Oversized and off-screen geometry, centered startup placement and preservation of valid saved geometry. |
 | [test_slideshow_project.py](../tests/test_slideshow_project.py) | Slideshow timeline, project resources, cached stills and local rendering. |
+| [test_suno_guitar_drums.py](../tests/test_suno_guitar_drums.py) | Guitar import, resumable cover and stem extraction, credit approval, and WAV alignment with mocked Suno responses. |
 | [test_suno_music_project.py](../tests/test_suno_music_project.py) | Draft validation, music project persistence, lyrics export, songwriting and resumable Suno generation. |
 
 ### Example — mock an image-edit API request
