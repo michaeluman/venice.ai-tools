@@ -282,7 +282,7 @@ This application is intended for longer videos authored scene by scene:
 
 1. Open an existing project or choose **New Project**. The wizard remembers your parent directory and creates a folder named after the project.
 2. Describe the overall video style, then choose your video model, resolution, aspect ratio, and maximum segment length. For **Image-to-video**, choose a starting image or generate it from the first scene at render time. Each later scene starts from the previous scene's final frame.
-3. Optionally choose an MP3 or WAV soundtrack and a title card with a caption. Supply a still image, leave it blank to generate a still from the overall style, or choose a text-to-video model to generate a video title. A soundtrack creates a scene queue sized to cover its duration.
+3. Optionally choose an MP3 or WAV soundtrack and a title card with a caption. Supply a still image, leave it blank and choose a **Title image model** to generate a still from the overall style, or choose a text-to-video model to generate a video title. A soundtrack creates a scene queue sized to cover its duration.
 4. Select **Create Project** to save the project JSON and open the editor. Add an overall visual style, create or select recurring global or project-local characters, and write each scene prompt.
 5. For a music video, enter or import lyrics, optionally isolate vocals with Demucs, and review timed SRT subtitles before rendering.
 6. Select **Estimate Cost** for a live Venice quote. **Start Generation** saves and renders the project. Reusable scenes are stored in `video/scenes`, final videos in `video/output`, and lyrics and subtitles in `metadata`.

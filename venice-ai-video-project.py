@@ -83,9 +83,11 @@ from modules.music_video import (
 )
 from modules.title_preview import StillTitlePreview
 from modules.project_wizard import (
-    LYRICS_FILE_FILTER, MODEL_KIND_LABELS, NewProjectWizard, OrganizeProjectDialog, RendererOptions, TitleVideoOptions,
+    LYRICS_FILE_FILTER, MODEL_KIND_LABELS, NewProjectWizard, OrganizeProjectDialog, RendererOptions,
+    TitleImageOptions, TitleVideoOptions,
     read_lyrics_file,
 )
+from modules.slideshow_project import DEFAULT_TEXT_MODEL, fetch_text_image_models, text_image_payload
 from modules.qt_window import fit_window_to_available_screen
 from modules.venice_pricing import image_unit_price, model_pricing, usd_amount
 
@@ -130,7 +132,7 @@ def load_video_module():
 
 video = load_video_module()
 DEFAULT_PROJECT_MODEL = "seedance-2-5-reference-to-video-basic"
-PROJECT_IMAGE_MODEL = "venice-sd35"
+PROJECT_IMAGE_MODEL = DEFAULT_TEXT_MODEL
 IMAGE_GENERATE_URL = f"{video.API_BASE_URL}/image/generate"
 ACCOUNT_BALANCE_URL = f"{video.API_BASE_URL}/api_keys/rate_limits"
 STATUS_HTTP_TIMEOUT = (5, 12)
@@ -230,23 +232,57 @@ def opening_image_request(paths, slug, scene, characters, overall_style, aspect_
     return project_image_request(paths, f"{slug}-generated-starting-image", prompt, aspect_ratio)
 
 
-def project_image_request(paths, prefix, prompt, aspect_ratio):
-    """Build a text-to-image request and its cache path within the project."""
+def _title_image_aspect_ratio(ratio, supported):
+    desired = f"{ratio.numerator}:{ratio.denominator}"
+    if not supported or desired in supported:
+        return desired
+    choices = []
+    for value in supported:
+        try:
+            width, height = value.split(":")
+            candidate = Fraction(width) / Fraction(height)
+            if candidate > 0:
+                choices.append((abs(math.log(float(candidate / ratio))), value))
+        except (ValueError, ZeroDivisionError):
+            continue
+    return min(choices)[1] if choices else supported[0]
+
+
+def project_image_request(paths, prefix, prompt, aspect_ratio, *, image_model=None):
+    """Build a model-aware text-to-image request and its project cache path."""
     try:
         ratio = Fraction((aspect_ratio or "16:9").replace(":", "/"))
     except (ValueError, ZeroDivisionError):
         ratio = Fraction(16, 9)
     ratio = min(Fraction(4), max(Fraction(1, 4), ratio))
-    payload = {
-        "model": PROJECT_IMAGE_MODEL,
-        "prompt": prompt[:1500].rstrip(),
-        "width": round(16 * min(1, ratio)) * 64,
-        "height": round(16 / max(1, ratio)) * 64,
-        "format": "png",
-        "variants": 1,
-        "return_binary": False,
-        "hide_watermark": True,
-    }
+    if image_model is None or image_model.model_id == PROJECT_IMAGE_MODEL:
+        # Keep the original SD3.5 request and cache key for existing project assets.
+        payload = {
+            "model": PROJECT_IMAGE_MODEL,
+            "prompt": prompt[:1500].rstrip(),
+            "width": round(16 * min(1, ratio)) * 64,
+            "height": round(16 / max(1, ratio)) * 64,
+            "format": "png",
+            "variants": 1,
+            "return_binary": False,
+            "hide_watermark": True,
+        }
+    else:
+        constraints = image_model.constraints
+        pricing = image_model.pricing
+        ratios = constraints.get("aspectRatios") or constraints.get("aspect_ratios") or ()
+        resolutions = constraints.get("resolutions") or pricing.get("resolutions") or pricing.get("quality") or ()
+        limit = constraints.get("promptCharacterLimit") or constraints.get("prompt_character_limit")
+        if limit and len(prompt) > limit:
+            raise ValueError(f"Title image prompt exceeds the model's {limit:,}-character limit.")
+        settings = {
+            "aspect_ratio": _title_image_aspect_ratio(ratio, ratios),
+            "image_sizing": "auto" if ratios or resolutions else "pixels",
+            "image_resolution": constraints.get("defaultResolution") or next(iter(resolutions), "1K"),
+        }
+        payload = text_image_payload(settings, prompt, image_model)
+        if constraints.get("defaultQuality"):
+            payload["quality"] = constraints["defaultQuality"]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:24]
     return paths.images / f"{prefix}-{digest}.png", payload
 
@@ -439,13 +475,19 @@ class ProjectModelsWorker(QObject):
 
     finished = Signal(object, str)
     failed = Signal(str)
+    image_models_ready = Signal(object)
+    image_models_failed = Signal(str)
 
     def __init__(self, api_key):
         super().__init__()
         self.api_key = api_key
 
     def run(self):
-        """Fetch the live catalog and emit usable project video models."""
+        """Fetch the image and video catalogs without making generation requests."""
+        try:
+            self.image_models_ready.emit(fetch_text_image_models(self.api_key, timeout=STATUS_HTTP_TIMEOUT))
+        except Exception as exc:
+            self.image_models_failed.emit(f"{type(exc).__name__}: {exc}")
         try:
             response = requests.get(
                 video.MODELS_URL,
@@ -1267,6 +1309,7 @@ class ProjectWindow(QMainWindow):
         self.billed_generation_active = False
         self.settings = QSettings("VeniceAITools", "VideoProjectBuilder")
         self.live_models = []
+        self.live_image_models = []
         self.setup_wizard = None
         self.render_settings = None
         self.saved_model_kind = ""
@@ -1441,6 +1484,7 @@ class ProjectWindow(QMainWindow):
         self.title_source_combo.addItem("Generated video", "generate")
         self.title_source_combo.addItem("Generated still image", "generate_image")
         self.title_video = TitleVideoOptions()
+        self.title_image_model = TitleImageOptions()
         self.rendered_title_edit = QLineEdit()
         self.rendered_title_edit.setReadOnly(True)
         self.generate_title_image_button = QPushButton("Generate Title Image")
@@ -1602,6 +1646,7 @@ class ProjectWindow(QMainWindow):
         render_form = self.render_form = QFormLayout()
         render_form.addRow("Title card source", self.title_source_combo)
         render_form.addRow("Still title image (optional)", self.title_image_row)
+        render_form.addRow("Title image model", self.title_image_model)
         render_form.addRow("Title duration", self.title_duration_spin)
         render_form.addRow(self.title_video)
         render_form.addRow("Rendered title file", self.rendered_title_edit)
@@ -1639,7 +1684,8 @@ class ProjectWindow(QMainWindow):
         for changed in (self.project_name_edit.textChanged, self.output_dir_edit.textChanged,
                         self.style_edit.textChanged, self.title_source_combo.currentIndexChanged,
                         self.title_image_edit.textEdited, self.renderer_options.changed, self.model_combo.activated,
-                        self.title_video.model.activated, self.title_video.duration.activated):
+                        self.title_video.model.activated, self.title_video.duration.activated,
+                        self.title_image_model.currentIndexChanged):
             changed.connect(self.invalidate_title_preview)
         self.update_title_controls()
         render_layout.addLayout(render_content, 1)
@@ -1701,6 +1747,7 @@ class ProjectWindow(QMainWindow):
             self.starting_image_edit.textChanged, self.title_source_combo.currentIndexChanged,
             self.title_image_edit.textChanged, self.title_video.model.currentIndexChanged,
             self.title_video.duration.currentIndexChanged, self.title_duration_spin.valueChanged,
+            self.title_image_model.currentIndexChanged,
         ):
             changed.connect(self.schedule_estimate_refresh)
 
@@ -1939,6 +1986,7 @@ class ProjectWindow(QMainWindow):
         """Show the settings for the selected title card source."""
         source = self.title_source_combo.currentData()
         self.render_form.setRowVisible(self.title_image_row, source == "image")
+        self.render_form.setRowVisible(self.title_image_model, self.title_source() == "generate_image")
         self.render_form.setRowVisible(self.title_duration_spin, source in ("image", "generate_image"))
         self.render_form.setRowVisible(self.title_video, source == "generate")
         self.render_form.setRowVisible(self.rendered_title_edit, source in ("generate", "generate_image"))
@@ -2074,8 +2122,11 @@ class ProjectWindow(QMainWindow):
         prompt = self.style_edit.toPlainText().strip()
         if not prompt:
             raise ValueError("Enter an overall video style to use as the title image prompt.")
+        _, model = self.title_image_model.selection()
+        if model is None:
+            raise ValueError("Refresh Models and choose an available title image model.")
         _, aspect_ratio = self.renderer_framing()
-        return project_image_request(paths, f"{slug}-generated-title-image", prompt, aspect_ratio)
+        return project_image_request(paths, f"{slug}-generated-title-image", prompt, aspect_ratio, image_model=model)
 
     def title_video_request(self):
         """Build a text-to-video title request that uses the project's overall video style."""
@@ -2577,6 +2628,8 @@ class ProjectWindow(QMainWindow):
         self.model_thread.started.connect(self.model_worker.run)
         self.model_worker.finished.connect(self.models_loaded)
         self.model_worker.failed.connect(self.models_failed)
+        self.model_worker.image_models_ready.connect(self.image_models_loaded)
+        self.model_worker.image_models_failed.connect(self.image_models_failed)
         self.model_worker.finished.connect(self.model_thread.quit)
         self.model_worker.failed.connect(self.model_thread.quit)
         self.model_thread.finished.connect(self.clear_model_worker)
@@ -2686,6 +2739,23 @@ class ProjectWindow(QMainWindow):
             self.scan_existing_scene_clips()
         self.prepare_loaded_title()
 
+    def image_models_loaded(self, models):
+        """Refresh title-image model choices in the editor and any open project wizard."""
+        self.live_image_models = models
+        self.title_image_model.set_models(models)
+        if self.setup_wizard is not None:
+            self.setup_wizard.set_image_models(models)
+        self.append_log(f"Loaded {len(models)} title image models.")
+        self.schedule_estimate_refresh()
+
+    def image_models_failed(self, message):
+        """Keep existing choices and report an unsuccessful image catalog refresh."""
+        self.append_log("Image model refresh failed: " + message)
+        if self.pending_title_document is not None and self.title_source() == "generate_image" \
+                and self.title_image_model.selection()[1] is None:
+            self.pending_title_document = None
+            self.append_log("Refresh the image models before preparing the saved title image.")
+
     def models_failed(self, message):
         """Display an unsuccessful catalog refresh where it was requested."""
         self.append_log("Model refresh failed: " + message)
@@ -2718,6 +2788,7 @@ class ProjectWindow(QMainWindow):
                                           durations=tuple(f"{value}s" for value in TAIL_DURATIONS))
         wizard = NewProjectWizard(self, self.project_parent(), fallback, self.create_wizard_project)
         wizard.set_models(self.live_models)
+        wizard.set_image_models(self.live_image_models)
         self.setup_wizard = wizard
         wizard.refresh_requested.connect(lambda: self.load_models(parent=wizard))
         wizard.currentIdChanged.connect(lambda _: self._load_wizard_models(wizard))
@@ -2729,7 +2800,7 @@ class ProjectWindow(QMainWindow):
             wizard.deleteLater()
 
     def _load_wizard_models(self, wizard):
-        if wizard.currentPage() is wizard.renderer_page and self.api_key and not self.live_models:
+        if wizard.currentPage() is wizard.renderer_page and self.api_key and (not self.live_models or not self.live_image_models):
             self.load_models(parent=wizard)
 
     def project_parent(self):
@@ -2782,6 +2853,7 @@ class ProjectWindow(QMainWindow):
         self.rendered_title_edit.clear()
         self.title_source_combo.setCurrentIndex(0)
         self.title_video.set_models(self.live_models, model_id="")
+        self.title_image_model.set_models(self.live_image_models, model_id=PROJECT_IMAGE_MODEL)
         self.title_duration_spin.setValue(5)
         self.title_caption_edit.clear()
         self.title_alignment_combo.setCurrentIndex(self.title_alignment_combo.findData(DEFAULT_TITLE_ALIGNMENT))
@@ -2822,6 +2894,7 @@ class ProjectWindow(QMainWindow):
         root = Path(self.output_dir_edit.text()).expanduser().resolve()
         title_source = self.title_source()
         title_model = self.title_video.selection()[0] if title_source == "generate" else ""
+        title_image_model = self.title_image_model.selection()[0] if title_source == "generate_image" else ""
         image_path = self.rendered_title_edit.text() if title_source == "generate_image" else self.title_image_path()
         video_path = self.rendered_title_edit.text() if title_source == "generate" else ""
         lyrics_text = self.lyrics_edit.toPlainText()
@@ -2853,6 +2926,7 @@ class ProjectWindow(QMainWindow):
                 },
                 "title_source": title_source,
                 "title_video_model": title_model,
+                "title_image_model": title_image_model,
                 "title_image_path": stored_project_path(image_path, root),
                 "title_video_path": stored_project_path(video_path, root),
                 "title_duration_seconds": self.title_card_seconds() or self.title_duration_spin.value(),
@@ -3009,7 +3083,10 @@ class ProjectWindow(QMainWindow):
         ).is_ready()):
             self.pending_title_document = None
             return
-        if source == "generate" and not self.title_video.selection()[1] and not self.live_models:
+        waiting_for_model = (source == "generate" and not self.title_video.selection()[1] and not self.live_models
+                             or source == "generate_image" and self.title_image_model.selection()[1] is None
+                             and not self.live_image_models)
+        if waiting_for_model:
             if self.model_thread is not None:
                 return
             if self.ensure_api_key():
@@ -3081,7 +3158,8 @@ class ProjectWindow(QMainWindow):
             source = self.title_source()
             stored = stored_project_path(path, self.project_paths().root)
             fields = {"title_source": source, "title_image_path": stored if source == "generate_image" else "",
-                      "title_video_path": stored if source == "generate" else ""}
+                      "title_video_path": stored if source == "generate" else "",
+                      "title_image_model": self.title_image_model.selection()[0] if source == "generate_image" else ""}
             data.setdefault("music_video", {}).update(fields)
             save_project(self.current_project_file, data)
             self.saved_project_data = self.project_payload()
@@ -3181,6 +3259,7 @@ class ProjectWindow(QMainWindow):
             self.live_models, model_id=str(music.get("title_video_model", "")),
             duration=title_duration if title_source == "generate" else None,
         )
+        self.title_image_model.set_models(self.live_image_models, model_id=str(music.get("title_image_model") or PROJECT_IMAGE_MODEL))
         if title_source == "generate_image":
             self.rendered_title_edit.setText(title_image)
         elif title_source == "generate":
