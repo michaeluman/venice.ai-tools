@@ -72,7 +72,9 @@ stem, split segments, apply fades, or cut and trim time across all tracks.
 Edits and undo/redo history are retained in the project.
 
 Each track has independent gain, balance, mute and solo, noise reduction,
-three-band EQ, frequency cutoffs and compression. Preview the selected track,
+three-band EQ, frequency cutoffs and compression. The ten-band graphic equalizer
+supports live adjustment, built-in and user presets, and bypass. Monitor the
+playback spectrum while adjusting the graphic EQ. Preview the selected track,
 compare a rendered mix against the original, and export a peak-protected WAV
 or individual enhanced stems for further production. The application keeps the
 original and extracted audio in the project, with edit history and mixer

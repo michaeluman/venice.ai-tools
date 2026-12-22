@@ -27,6 +27,8 @@ STEM_MODELS = {
 }
 MAX_PEAK = 0.95
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".aif", ".aiff", ".wma"}
+GRAPHIC_EQ_FREQUENCIES = (31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+GRAPHIC_EQ_GAIN_LIMIT = 18
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,8 @@ class TrackSettings:
     highpass: int = 0
     lowpass: int = 22050
     compression: bool = False
+    graphic_eq: tuple[int, ...] = (0,) * len(GRAPHIC_EQ_FREQUENCIES)
+    graphic_eq_bypass: bool = False
 
     def __post_init__(self):
         """Validate settings loaded from project files or supplied by callers."""
@@ -61,6 +65,15 @@ class TrackSettings:
             raise ValueError("High-pass cutoff must be below low-pass cutoff.")
         if any(type(value) is not bool for value in (self.mute, self.solo, self.compression)):
             raise ValueError("Mute, solo and compression must be Boolean values.")
+        if (not isinstance(self.graphic_eq, (list, tuple))
+                or len(self.graphic_eq) != len(GRAPHIC_EQ_FREQUENCIES)
+                or any(type(value) is not int or abs(value) > GRAPHIC_EQ_GAIN_LIMIT
+                       for value in self.graphic_eq)):
+            raise ValueError("Graphic EQ requires ten integer gains between -18 and +18 dB.")
+        # JSON stores the gains as a list; keep the in-memory settings immutable.
+        object.__setattr__(self, "graphic_eq", tuple(self.graphic_eq))
+        if type(self.graphic_eq_bypass) is not bool:
+            raise ValueError("Graphic EQ bypass must be a Boolean value.")
 
 
 @dataclass(frozen=True)
@@ -447,8 +460,7 @@ def active_tracks(tracks):
             and (not soloed or track.settings.solo)]
 
 
-def track_filters(settings):
-    """Build the FFmpeg filter chain for a stereo track at the mix sample rate."""
+def _before_graphic_eq(settings):
     filters = [f"aresample={SAMPLE_RATE}", "aformat=sample_fmts=fltp:channel_layouts=stereo"]
     if settings.highpass:
         filters.append(f"highpass=f={settings.highpass}")
@@ -463,6 +475,19 @@ def track_filters(settings):
     ):
         if value:
             filters.append(f"{name}=f={frequency}:g={value}")
+    return filters
+
+
+def graphic_eq_filters(settings, *, include_flat=False):
+    """Return peaking filter arguments, optionally including all ten adjustable bands."""
+    gains = TrackSettings().graphic_eq if settings.graphic_eq_bypass else settings.graphic_eq
+    return [f"f={frequency}:t=q:w=1.414:g={gain}"
+            for frequency, gain in zip(GRAPHIC_EQ_FREQUENCIES, gains) if include_flat or gain]
+
+
+def after_graphic_eq_filters(settings):
+    """Return the compressor, gain and balance filters downstream of graphic EQ."""
+    filters = []
     if settings.compression:
         filters.append("acompressor=threshold=0.125:ratio=3:attack=10:release=150")
     if settings.gain:
@@ -471,7 +496,88 @@ def track_filters(settings):
         left = min(1.0, 1.0 - settings.pan / 100)
         right = min(1.0, 1.0 + settings.pan / 100)
         filters.append(f"pan=stereo|c0={left}*c0|c1={right}*c1")
-    return ",".join(filters)
+    return filters
+
+
+def track_filters(settings):
+    """Build the FFmpeg filter chain for a stereo track at the mix sample rate."""
+    return ",".join([*_before_graphic_eq(settings),
+                     *(f"equalizer={args}" for args in graphic_eq_filters(settings)),
+                     *after_graphic_eq_filters(settings)])
+
+
+@dataclass(frozen=True)
+class PlaybackTrack:
+    """Prepared stereo float PCM with track settings for the live filter graph."""
+
+    name: str
+    path: Path
+    frames: int
+    settings: TrackSettings
+
+
+@dataclass(frozen=True)
+class PlaybackAudio:
+    """A temporary preview with its full audio lanes and playable frame interval."""
+
+    directory: Path
+    tracks: tuple[PlaybackTrack, ...]
+    start: int
+    end: int
+    master_gain: float
+    enhancements: bool
+
+    @property
+    def frames(self):
+        """Return the preview duration in frames, relative to its start."""
+        return self.end - self.start
+
+
+def prepare_playback(project, parent, cancel_event=None, *, track=None, frame_range=None, enhancements=True):
+    """Prepare editable preview lanes, leaving graphic EQ and downstream filters for playback.
+
+    The caller owns the returned scratch directory. Mix selection, source reference,
+    and individual track previews use the same project timeline and source decoding.
+    """
+    master_gain = project.master_gain if track is None else 0.0
+    _validate_master_gain(master_gain)
+    _check_cancelled(cancel_event)
+    tracks = active_tracks(project.mixer_tracks) if track is None else [track]
+    if not tracks:
+        raise ValueError("No audible tracks. Unmute or change the soloed tracks.")
+    source_frames = project.source_frames
+    if frame_range is not None:
+        start, end = frame_range
+        if (type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= project.timeline.length(source_frames)):
+            raise ValueError("Choose a valid audio selection.")
+    directory = Path(tempfile.mkdtemp(prefix="preview-", dir=parent))
+    prepared = []
+    try:
+        edited = frame_range is not None or any(project.timeline.changes_audio(item.name, item.recording_id)
+                                                for item in tracks)
+        for index, item in enumerate(tracks):
+            _check_cancelled(cancel_event)
+            settings = item.settings if enhancements else TrackSettings()
+            pcm = directory / f"track-{index}.f32"
+            filters = ",".join(_before_graphic_eq(settings))
+            if edited:
+                materialize_audio(item.path, pcm, project.timeline, item.name, source_frames,
+                                  cancel_event, filters, recording=item.recording_id)
+            else:
+                run_cancellable([_tool("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", item.path,
+                                 "-af", filters, "-ar", str(SAMPLE_RATE), "-ac", "2", "-f", "f32le", pcm],
+                                cancel_event)
+            frames = pcm.stat().st_size // 8
+            if not frames:
+                raise ValueError("Recording contains no playable audio samples.")
+            prepared.append(PlaybackTrack(item.name, pcm, frames, settings))
+        start, end = frame_range if frame_range is not None else (0, max(item.frames for item in prepared))
+        _check_cancelled(cancel_event)
+        return PlaybackAudio(directory, tuple(prepared), start, end, master_gain, enhancements)
+    except Exception:
+        shutil.rmtree(directory)
+        raise
 
 
 def _render(tracks, output, master_gain, cancel_event, timeline=None,
