@@ -152,8 +152,8 @@ class MusicProject:
         return project
 
     @classmethod
-    def load(cls, file):
-        """Read a saved music project and restore its resource directories."""
+    def read(cls, file):
+        """Read a saved music project without creating directories or exporting lyrics."""
         file = Path(file).expanduser().resolve(strict=True)
         data = json.loads(file.read_text(encoding="utf-8"))
         if (not isinstance(data, dict) or data.get("project_type") != "suno-music"
@@ -161,7 +161,12 @@ class MusicProject:
                 or not isinstance(data.get("draft"), dict) or not str(data.get("project_name", "")).strip()):
             raise ValueError("This is not a supported Suno music project.")
         data["draft"] = {**DEFAULT_DRAFT, **data["draft"]}
-        project = cls(file, data)
+        return cls(file, data)
+
+    @classmethod
+    def load(cls, file):
+        """Read a saved music project and restore its resource directories."""
+        project = cls.read(file)
         project.paths.audio.mkdir(parents=True, exist_ok=True)
         project.paths.metadata.mkdir(parents=True, exist_ok=True)
         project.paths.character_images.mkdir(parents=True, exist_ok=True)

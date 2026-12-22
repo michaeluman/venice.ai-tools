@@ -5,6 +5,11 @@
 **Supporting module:** [`modules/video_project.py`](https://github.com/muman613/venice.ai-tools/blob/main/modules/video_project.py)  
 **Status:** Proposed music-video workflow and integration specification. The current project application supports scene planning, video generation, stitching, and soundtrack muxing; **Demucs, lyric-to-SRT alignment, and subtitle burn-in are proposed additions, not current application features.**
 
+For a portable desktop project using an existing Suno take, open the
+[Production Project manager](venice-ai-production-user-manual.md) to take the
+recording and lyrics through Audio Post-Processing and NLVE. Use the workflow
+below when building a video with synchronized lyrics and generated scenes.
+
 ## 1. Objective
 
 Create a repeatable workflow producing a finished **1920×1080, 16:9, H.264/AAC MP4** from a song created with Suno. Lyrics are synchronized to the vocals using a Demucs-isolated vocal stem and transcription/alignment, while scene prompts drive the existing Venice AI 30-second scene generator. FFmpeg burns the approved SRT subtitles onto the final video while retaining the **original full-quality Suno mix**, not the separated vocals.

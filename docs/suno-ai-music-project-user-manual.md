@@ -23,6 +23,10 @@ download requirements depend on your account.
 7. Download the MP3 or WAV files and listen to the takes.
 8. Revise the song, generate more versions or reopen the saved project later.
 
+To take a downloaded recording into Audio Post-Processing and NLVE, use
+**Import Suno Take…** in the [Production Project manager](venice-ai-production-user-manual.md).
+It copies the chosen take and the lyrics saved for its generation.
+
 ## 2. Installation and startup
 
 You need Python 3.10 or newer and a desktop environment that supports PySide6.

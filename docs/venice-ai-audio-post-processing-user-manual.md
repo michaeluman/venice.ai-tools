@@ -27,6 +27,12 @@ extraction may need internet access to download model weights. Afterwards,
 cached models can run locally. No Venice or Suno API keys are required. A CPU
 can perform separation, although a compatible GPU can speed up the process.
 
+The optional argument to `python venice-ai-audio-post-processing.py` is an
+existing audio `project.json`. When working in a
+[Production Project](venice-ai-production-user-manual.md), use **Open Audio
+Post-Processing** to open the imported Suno take. Save your edits here before
+using **Publish Saved Mix** in the production window.
+
 ## Create a project
 
 1. Select **Project → New Project…** or **New from audio…** and choose one or multiple audio files.

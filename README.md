@@ -17,6 +17,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 
 | Tool | Entry point | Purpose |
 | --- | --- | --- |
+| Production Project | `venice-ai-production.py` | Import a Suno take and its lyrics, publish Audio Post-Processing mixes, and open portable NLVE timelines. |
 | Story Writer | `venice-ai-story-writer.py` | Write and revise long-form Markdown with Venice chat models. |
 | Image Generator | `venice-ai-image.py` | Generate image variants with model-aware dimensions, styles, and parameters. |
 | Image Editor | `venice-ai-image-edit.py` | Compare an original image with successive prompt-driven edits and export revisions. |
@@ -97,6 +98,20 @@ VENICE_API_KEY="your-api-key"
 ```
 
 The video applications ask for a key at startup when `VENICE_API_KEY` is not present in the process environment. Keep local key files out of version control and never commit an API key.
+
+## Production Project
+
+Start the production manager with `python venice-ai-production.py`. Choose
+**Project → New Production…** and **Import Suno Take…** to copy a downloaded
+Suno take and its generation lyrics into a portable folder. Open Audio
+Post-Processing, save your edits, and select **Publish Saved Mix** in the
+production window. Choose a published mix with **Open NLVE Timeline** to add
+visuals and subtitles and render an MP4.
+
+Open `project.venice-suite.json` to return to the production after moving its
+whole folder. Each published WAV keeps its own editable timeline. This
+workflow uses local files and requires FFmpeg and FFprobe. See the
+[Production Project user manual](docs/venice-ai-production-user-manual.md).
 
 ## Story Writer
 

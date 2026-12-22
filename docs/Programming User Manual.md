@@ -24,7 +24,8 @@ Programmer reference for the shared Python modules
 - [16. Qt themes](#16-qt-themes)
 - [17. Integration, testing and maintenance](#17-integration-testing-and-maintenance)
 - [18. Audio post-processing](#18-audio-post-processing)
-19. [Non-linear video editing](#19-non-linear-video-editing)
+- [19. Non-linear video editing](#19-non-linear-video-editing)
+- [20. Production projects](#20-production-projects)
 
 ## 1. Development environment
 
@@ -89,6 +90,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
 | Suno Library CLI | [suno-library.py](../suno-library.py) | `suno_mcp`, SQLite, CSV, JSON. |
+| Production Project | [venice-ai-production.py](../venice-ai-production.py) | `production_project`, `production_project_gui`, `suno_music_project`, `audio_post_processing`, `video_editor`. |
 | Non-linear Video Editor | [venice-ai-nlve.py](../venice-ai-nlve.py) | `video_editor`, `video_editor_gui`, `music_video`, `qt_theme`, `qt_window`. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
 | Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_timeline`, `audio_timeline_gui`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
@@ -1233,6 +1235,10 @@ Each generation record contains a sequential number, creation/update times, stat
 
 `_export_lyrics()` is the internal method maintaining the latest draft's lyric export and generation-specific numbered lyrics. The project preserves unrelated or externally edited lyric files with distinct filenames.
 
+`MusicProject.read(file) -> MusicProject` parses the versioned manifest
+without creating media directories or exporting lyrics. `MusicProject.load(file)`
+also restores directories and updates lyric exports as before.
+
 ### Draft and MCP helpers
 
 | Signature | Behavior |
@@ -1758,3 +1764,50 @@ preview playback. `main()` starts the Qt application.
 
 See the [Non-linear Video Editor user manual](venice-ai-nlve-user-manual.md)
 for the normal interactive workflow.
+
+## 20. Production projects
+
+`modules.production_project` stores a version 1 `venice-production` manifest
+named `project.venice-suite.json`. It indexes native Audio Post-Processing
+projects, copied generation lyrics and versioned mix WAVs. Paths in the manifest
+are relative to the production root. Each mix has a native NLVE timeline in that
+root so the existing NLVE serializer writes relative asset paths. Publishing
+uses a lock with a fresh manifest read to preserve concurrent updates.
+
+| Interface | Behavior |
+| --- | --- |
+| `read_suno_takes(file) -> list[SunoTake]` | Read a Suno manifest without editing it. Each take has the Suno clip ID, generation number, take number, title, local audio path, and matching untimed lyrics. |
+| `ProductionProject.create(parent, name)`, `ProductionProject.load(file)` | Create a new production folder or read and validate an existing manifest. `takes` and `mixes` expose the saved records. |
+| `import_take(source, cancel=None) -> ProductionTake` | Copy a downloaded `SunoTake` into an editable native audio project and save any lyrics. |
+| `audio_document(take) -> Path`, `lyrics_text(take) -> str` | Resolve a saved take's native document and read the copied lyrics. |
+| `publish_mix(take_id, cancel=None) -> ProductionMix` | Render the saved audio project and append a numbered WAV revision with a stable ID. |
+| `timeline_document(mix_id) -> Path` | Resolve or create an NLVE document seeded with that WAV at frame zero. |
+| `import_editor_media(root, source, *, kind=None) -> Asset` | Probe media, optionally enforce its type for relinking, and copy external sources into the production. |
+| `owned_path(root, relative) -> Path` | Resolve a path inside the production boundary, rejecting absolute paths, traversal and links that escape it. |
+
+The optional cancellation argument is a `threading.Event`. The production
+window runs audio imports and mix publications off the Qt event loop.
+
+```python
+from modules.production_project import ProductionProject, read_suno_takes
+from modules.video_editor import VideoEditorProject, render_project
+
+project = ProductionProject.create("/path/to/parent", "Northern Lights Film")
+downloaded = read_suno_takes("/path/to/Northern-Lights.suno-music-project.json")
+take = project.import_take(downloaded[0])
+audio_file = project.audio_document(take)  # Open in Audio Post-Processing to edit.
+mix = project.publish_mix(take.id)
+document = project.timeline_document(mix.id)
+timeline = VideoEditorProject.load(document)
+# Add and save visuals and caption clips in NLVE, or render the audio over black.
+render_project(timeline, project.root / "exports" / "preview.mp4")
+```
+
+The desktop entry point is `python venice-ai-production.py [production-manifest]`.
+`AudioPostProcessingWindow(project_path=None)` and
+`VideoEditorWindow(project_path=None, *, production_root=None, lyrics_path=None)`
+can open native
+documents on startup. The NLVE entry point accepts a native timeline path and
+`--production-root` for production-managed imports and `--lyrics` for the
+optional production lyrics file. See
+the [Production Project user manual](venice-ai-production-user-manual.md).
