@@ -13,6 +13,8 @@ encoder, libass subtitles filter and afir convolution filter for reverb. Then ru
 
 ```bash
 python venice-ai-nlve.py
+# Or open a saved timeline directly:
+python venice-ai-nlve.py path/to/film.nlve.json
 ```
 
 The editor does not require a Venice or Suno account. It uses a fixed 30 fps

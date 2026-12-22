@@ -339,6 +339,8 @@ Start the standalone editor:
 
 ```bash
 python venice-ai-nlve.py
+# Optional: open an existing timeline
+python venice-ai-nlve.py path/to/film.nlve.json
 ```
 
 1. Select **Import media…** to populate the media bin with local videos, still images, and audio recordings.

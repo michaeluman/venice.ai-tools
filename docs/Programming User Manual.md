@@ -1749,7 +1749,8 @@ render_project(project, "film.mp4")
 
 ### Qt workspace
 
-`VideoEditorWindow` is the standalone `QMainWindow` with a media bin,
+`VideoEditorWindow(project_path=None)` is the standalone `QMainWindow` with
+a media bin,
 program preview, track controls, and clip properties. It commits edits
 through validated project copies for session undo and redo. `TimelineWidget`
 draws the track ruler, clip rectangles and playhead. Its
@@ -1772,7 +1773,8 @@ signal, a cancellation event, and `result` or `error` on completion.
 `PreviewScreen.show_frame(frame)` presents a Pillow RGB image with its
 aspect ratio preserved; `clear_frame(message)` resets the display.
 `RenderWorker` returns a `TrackPreview` when preparing an interactive
-preview and a `Path` for final MP4 rendering. `main()` starts the Qt application.
+preview and a `Path` for final MP4 rendering. `main(argv=None)` starts the Qt
+application and accepts an optional native timeline path.
 
 ### Live track preview
 

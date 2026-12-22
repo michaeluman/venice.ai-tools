@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import copy
 import math
 import sys
@@ -586,7 +587,7 @@ class PreviewScreen(QLabel):
 class VideoEditorWindow(QMainWindow):
     """Media bin, project controls, timeline editing and preview playback workspace."""
 
-    def __init__(self):
+    def __init__(self, project_path=None):
         super().__init__()
         self.project = VideoEditorProject()
         self.project_file = None
@@ -611,6 +612,8 @@ class VideoEditorWindow(QMainWindow):
         self.player.errorOccurred.connect(self._playback_error)
         self.player.warningOccurred.connect(self.status.setText)
         self._refresh()
+        if project_path is not None:
+            self._load_project(project_path)
 
     def _action(self, menu, label, slot, shortcut=None, toolbar=None):
         action = QAction(label, self)
@@ -1015,12 +1018,15 @@ class VideoEditorWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Open editor project", "",
                                               "Editor project (*.nlve.json *.json)")
         if path:
-            try:
-                project = VideoEditorProject.load(path)
-                self._set_project(project, Path(path).resolve())
-                self.status.setText(f"Opened {path}")
-            except Exception as exc:
-                self._error(exc)
+            self._load_project(path)
+
+    def _load_project(self, path):
+        try:
+            project = VideoEditorProject.load(path)
+            self._set_project(project, Path(path).resolve())
+            self.status.setText(f"Opened {path}")
+        except Exception as exc:
+            self._error(exc)
 
     def _save(self):
         if self.project_file is None:
@@ -1459,13 +1465,16 @@ class VideoEditorWindow(QMainWindow):
             event.accept()
 
 
-def main():
-    """Start the standalone non-linear video editor desktop application."""
-    app = QApplication(sys.argv)
+def main(argv=None):
+    """Start NLVE with an optional native timeline."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", nargs="?", type=Path, help="Existing NLVE timeline to open")
+    args = parser.parse_args(argv)
+    app = QApplication(sys.argv[:1])
     app.setApplicationName("Non-linear Video Editor")
     app.setStyle("Fusion")
     app.setPalette(theme_palette("dark"))
-    window = VideoEditorWindow()
+    window = VideoEditorWindow(args.project)
     fit_window_to_available_screen(window, center=True)
     window.show()
     return app.exec()
