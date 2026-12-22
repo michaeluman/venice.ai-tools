@@ -24,6 +24,7 @@ Programmer reference for the shared Python modules
 - [16. Qt themes](#16-qt-themes)
 - [17. Integration, testing and maintenance](#17-integration-testing-and-maintenance)
 - [18. Audio post-processing](#18-audio-post-processing)
+- [19. Image to Text](#19-image-to-text)
 
 ## 1. Development environment
 
@@ -51,7 +52,7 @@ python venice-ai-image-edit.py --list-models
 python -m modules.suno_mcp
 ```
 
-Model discovery and Suno tool discovery are read-only service calls. Image, speech, songwriting and song-generation requests can consume service credits. Examples that invoke generation are identified in the text. Local media examples require the referenced input files. Keep credential files outside source control and generated project documents.
+Model discovery and Suno tool discovery are read-only service calls. Image generation, image descriptions, speech, songwriting and song-generation requests can consume service credits. Examples that invoke generation are identified in the text. Local media examples require the referenced input files. Keep credential files outside source control and generated project documents.
 
 ### Common conventions
 
@@ -83,6 +84,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Story Writer | [venice-ai-story-writer.py](../venice-ai-story-writer.py) | `tts` for narration. Venice chat and prompt management are implemented in the script. |
 | Image Generator | [venice-ai-image.py](../venice-ai-image.py) | `venice_pricing`, `tts` (credentials), `video_project` (character library). |
 | Image Editor | [venice-ai-image-edit.py](../venice-ai-image-edit.py) | `image_edit`, `image_edit_gui`. The executable dispatches to the CLI when arguments are supplied. |
+| Image to Text | [venice-ai-image-to-text.py](../venice-ai-image-to-text.py) | `image_to_text`, `image_to_text_gui`, `image_edit` for image decoding. Arguments select CLI mode. |
 | Character Editor | [venice-ai-character-editor.py](../venice-ai-character-editor.py) | `character_editor`, `character_editor_gui`, `video_project`, `slideshow_project`, `image_edit`, `image_edit_gui`, `qt_theme`. |
 | Video Generator | [venice-ai-video.py](../venice-ai-video.py) | `music_video` for cancellation and subprocess execution. The script contains the video-model, quote, generation and stitching worker used by the Project Builder. |
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
@@ -99,6 +101,8 @@ The diagram shows the principal module relationships.
 ```mermaid
 flowchart TD
     Editor["Image Editor GUI / CLI"] --> Edit["image_edit"]
+    ImageText["Image to Text GUI / CLI"] --> Vision["image_to_text"]
+    Vision --> Edit
     Character["Character Editor"] --> Edit
     Character --> Slide
     Character --> Video
@@ -1653,3 +1657,43 @@ The [Audio Post-Processing user manual](venice-ai-audio-post-processing-user-man
 covers the complete interactive workflow. The regression tests use synthetic
 WAV fixtures and mocked Demucs output, with actual FFmpeg filtering, mixing and
 export.
+
+## 19. Image to Text
+
+Import the synchronous service functions from
+[modules.image_to_text](../modules/image_to_text.py). They are usable without
+Qt. For a desktop interface, use
+`modules.image_to_text_gui.ImageToTextWindow()` with a running `QApplication`.
+`open_image(path)` loads and previews the source and resets the previous
+description. Invalid images raise an error without replacing the open image.
+
+| API | Behavior |
+| --- | --- |
+| `load_image(path)` | Load a local PNG, JPEG, or WebP into an `EditImage`. Raises `OSError` for file errors and `ValueError` for unsupported, invalid, or oversized images. |
+| `fetch_vision_models(*, api_key=None)` | GET `/models?type=text` and return online vision-enabled models as a list of `VisionModel` values. Each contains `model_id`, `name`, and optional USD rates `input_price` and `output_price` per million tokens. |
+| `estimate_cost(model, image, prompt=DEFAULT_PROMPT, *, max_tokens=DEFAULT_MAX_TOKENS)` | Return `(estimated_usd, estimated_input_tokens)` or `None` if pricing is missing. The image approximation uses one token per 32×32 pixel patch, plus prompt tokens. The output estimate uses the full completion limit. |
+| `format_estimate(estimate, max_tokens)` | Format an estimate or missing-price message for display. |
+| `describe_image(image, prompt=DEFAULT_PROMPT, *, model=DEFAULT_MODEL, api_key=None, max_tokens=DEFAULT_MAX_TOKENS)` | Send one `EditImage` as an inline data URL to `POST /chat/completions`. Return an `ImageDescription` with `text`, `truncated`, and optional `billed_usd` and `billed_diem` fields. `billing_summary()` formats the reported charge. |
+| `main(argv=None)` | Run CLI model listing, cost estimation, or image description and return an exit status. |
+
+`DEFAULT_MODEL` is `venice-uncensored-1-2` and `DEFAULT_MAX_TOKENS` is 1024.
+The client reads the explicit key or uses the shared `get_venice_api_key()`
+lookup. Request and response errors raise `ImageToTextError`. The model
+lookup and local estimate do not upload an image. `describe_image()` makes
+a billable request. The desktop app runs both network operations in a worker
+thread.
+
+```python
+from modules.image_to_text import DEFAULT_MODEL, describe_image, estimate_cost, fetch_vision_models, load_image
+
+image = load_image("reference.png")
+models = fetch_vision_models()
+model = next(model for model in models if model.model_id == DEFAULT_MODEL)
+prompt = "Write one sentence of alt text for this image."
+print(estimate_cost(model, image, prompt))
+result = describe_image(image, prompt, model=model.model_id)
+print(result.text)
+```
+
+See the [Image to Text user manual](venice-ai-image-to-text-user-manual.md)
+for desktop and CLI usage.

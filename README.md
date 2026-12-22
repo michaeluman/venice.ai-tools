@@ -20,6 +20,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Story Writer | `venice-ai-story-writer.py` | Write and revise long-form Markdown with Venice chat models. |
 | Image Generator | `venice-ai-image.py` | Generate image variants with model-aware dimensions, styles, and parameters. |
 | Image Editor | `venice-ai-image-edit.py` | Compare an original image with successive prompt-driven edits and export revisions. |
+| Image to Text | `venice-ai-image-to-text.py` | Describe local images with a selectable Venice vision model and a cost estimate. |
 | Character Editor | `venice-ai-character-editor.py` | Manage global and project-local characters, generate matching front, side and back views from text or reference images, and refine each image. |
 | Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
@@ -89,7 +90,7 @@ Export the API key before starting a tool:
 export VENICE_API_KEY="your-api-key"
 ```
 
-This method works with every Venice entry point and the Suno Music Project's songwriting feature. The Story Writer, Image Generator, Image Editor, Character Editor, Text-to-Speech tool, and Suno Music Project can also read `VENICE_API_KEY` from a local `.env` or `venice.env` file:
+This method works with every Venice entry point and the Suno Music Project's songwriting feature. The Story Writer, Image Generator, Image Editor, Image to Text, Character Editor, Text-to-Speech tool, and Suno Music Project can also read `VENICE_API_KEY` from a local `.env` or `venice.env` file:
 
 ```dotenv
 VENICE_API_KEY="your-api-key"
@@ -197,6 +198,21 @@ python venice-ai-image-edit.py --input original.jpg --output edited.png \
 ```
 
 Repeating `--prompt` applies each instruction to the previous result. The output is saved after each successful edit, so a later request failure leaves the last completed image available. Use `--help` to see the other options. Python applications can also import `edit_image`, `fetch_edit_models`, `EditImage`, and `EditSession` from `modules.image_edit` without importing Qt.
+
+## Image to Text
+
+Open an image, choose a Venice vision model, and review the estimated USD cost
+before sending it. The default model is **Venice Uncensored 1.2**. Edit the
+instructions to request a caption, alt text, or a transcription of visible
+text, then copy the response or save it as TXT.
+
+```bash
+python venice-ai-image-to-text.py
+```
+
+See the [Image to Text user manual](docs/venice-ai-image-to-text-user-manual.md)
+for the desktop workflow, model listing, and CLI estimates without uploading
+an image.
 
 ## Character Editor
 

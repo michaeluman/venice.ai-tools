@@ -171,6 +171,14 @@ views into one reference sheet for reference-based generation.
 *The Character Editor keeps the character definition and three reference views
 together. Screenshot from an offline demonstration.*
 
+### Turn images into text
+
+**Image to Text** turns a local PNG, JPEG, or WebP image into a description,
+caption, alt text, or transcription. Choose from available Venice vision
+models, edit the instructions, and compare estimated costs before sending the
+image. The tool starts with Venice Uncensored 1.2 and supports both desktop
+and command-line use.
+
 ### Give images motion
 
 The standalone **Video Generator** turns a single overall creative prompt into
@@ -262,4 +270,5 @@ project.
 [Audio Post-Processing manual](venice-ai-audio-post-processing-user-manual.md) ·
 [Video Project Builder manual](venice-ai-video-project-user-manual.md) ·
 [Image Editor manual](venice-ai-image-edit-user-manual.md) ·
+[Image to Text manual](venice-ai-image-to-text-user-manual.md) ·
 [Character Editor manual](venice-ai-character-editor-user-manual.md)
