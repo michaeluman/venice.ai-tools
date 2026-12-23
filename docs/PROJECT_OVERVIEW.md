@@ -88,7 +88,7 @@ Demucs may download weights at first use.
 
 ### Cinematic music videos
 
-The **Suno Library CLI** can search and export the completed-song catalog, retrieve lyrics, and retain a local searchable SQLite catalog using the Music Project's existing OAuth authorization and browser preference.
+The **Suno Library CLI** can search and export the completed-song catalog, display each song's duration, retrieve lyrics, and retain a local searchable SQLite catalog using the Music Project's existing OAuth authorization and browser preference. It distinguishes same-title versions, checks whether a song requires a download credit, saves named MP3 or WAV audio with optional credit approval, and plays locally saved tracks with FFmpeg's `ffplay` player.
 
 The **Video Project Builder** gives creators scene-by-scene control over a
 long-form visual production. Establish an overall visual style, write the action
