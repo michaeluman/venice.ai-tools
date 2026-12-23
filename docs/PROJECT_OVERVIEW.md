@@ -297,6 +297,10 @@ FFmpeg. Online generation requires the appropriate Venice API access or Suno
 account authorization, and service credits, available models, and download
 options depend on the connected services.
 
+The project's original software and documentation are available under the
+[GNU Lesser General Public License, version 3 only](../LICENSE), incorporating
+the [GPLv3 terms](../COPYING.GPL). See the [copyright notice](../NOTICE).
+
 Explore the applications, choose the workflow that fits your next idea, and
 build a collection of creative assets you can keep developing with each new
 project.

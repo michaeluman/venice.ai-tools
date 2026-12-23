@@ -13,6 +13,16 @@ The project is intended for prompt engineers who want a fast way to iterate on g
 
 The repository is available on GitHub at [muman613/venice.ai-tools](https://github.com/muman613/venice.ai-tools).
 
+## License
+
+The original software and documentation are licensed under the GNU Lesser
+General Public License, version 3 only (`LGPL-3.0-only`). See the [license](LICENSE),
+the [incorporated GPLv3 terms](COPYING.GPL), and the [copyright notice](NOTICE).
+You may use, modify, and redistribute the software, including commercially,
+subject to the license terms. Independent applications may use the shared
+modules under other licenses if they satisfy the LGPL's conditions.
+Third-party materials retain their respective licenses and rights.
+
 ## Included tools
 
 | Tool | Entry point | Purpose |
