@@ -15,6 +15,7 @@ Use **File → New Project…**, **Open Project…**, **Save Project**,
 **Save Project As…**, **Close Project**,
 **Open Image…**, **Scan Directory…**, **Save Text…**, **Save Prompt…**, or **Quit**. Use
 **Help → About Venice AI Image to Text…** for the application information.
+Use **View → Toggle Full Screen** (`F11`) to enter or leave full-screen mode.
 Use **Settings → Description Font…** to adjust the description display.
 
 Set `VENICE_API_KEY` in your environment or in a local `.env` or `venice.env`

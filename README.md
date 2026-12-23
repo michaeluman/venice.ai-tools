@@ -158,7 +158,8 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 Every graphical suite application has a **File → Quit** command with the native
 platform shortcut (`Ctrl+Q` on Linux and Windows, `Cmd+Q` on macOS) and a
 **Help → About…** dialog with an application description and author credit for
-Michael Uman. Choose **File → Theme → Light** or **Dark** to switch the
+Michael Uman. Use **View → Toggle Full Screen** (`F11`) to enter or leave
+full-screen mode. Choose **File → Theme → Light** or **Dark** to switch the
 appearance immediately. Each application remembers its selected theme for
 future launches. Project editors include **New Project** and **Open Project**
 commands in the File menu (or their production-specific equivalents). The
@@ -166,7 +167,7 @@ Character Editor opens an existing project's library and creates new characters.
 For production-managed NLVE timelines, create or select timelines in the
 Production Project window.
 
-[View the File and Help menus of all 14 desktop applications](images/suite-menus.png).
+[View the File, View and Help menus of all 14 desktop applications](images/suite-menus.png).
 
 [Compare the Light and Dark themes across the suite](images/suite-themes.png).
 

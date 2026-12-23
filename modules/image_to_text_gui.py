@@ -21,7 +21,7 @@ from modules.image_to_text import (
 )
 from modules.image_to_text_project import ImageToTextProject, ProjectSettings
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu
 from modules.tts import get_venice_api_key
 
@@ -51,6 +51,7 @@ class ImageToTextWindow(QMainWindow):
         self.save_action = file_menu.addAction("Save Text…", self._save_text, "Ctrl+S")
         self.save_prompt_action = file_menu.addAction("Save Prompt…", self._save_prompt)
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         self.settings_menu = self.menuBar().addMenu("&Settings")
         self.description_font_action = self.settings_menu.addAction("Description Font…", self._choose_description_font)
         add_about_menu(self, "Venice AI Image to Text",

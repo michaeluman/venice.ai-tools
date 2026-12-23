@@ -89,7 +89,7 @@ from modules.project_wizard import (
 )
 from modules.slideshow_project import DEFAULT_TEXT_MODEL, fetch_text_image_models, text_image_payload
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu, theme_stylesheet
 from modules.venice_pricing import image_unit_price, model_pricing, usd_amount
 
@@ -1365,6 +1365,7 @@ class ProjectWindow(QMainWindow):
         self.organize_action.triggered.connect(self.organize_current_project)
         file_menu.addActions([self.new_action, self.open_action, self.save_action, self.organize_action])
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         tools_menu = self.menuBar().addMenu("&Tools")
         self.refresh_models_action = QAction("&Refresh Models", self)
         self.refresh_models_action.triggered.connect(lambda: self.load_models())

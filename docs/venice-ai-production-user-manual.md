@@ -20,6 +20,7 @@ choose **File → Open Production…** and select `project.venice-suite.json` in
 that folder. You can also pass the manifest as a command-line argument.
 Use **File → Quit** to close the production manager and **Help → About Venice
 AI Production Project…** for its program description and author credit.
+Use **View → Toggle Full Screen** (`F11`) to enter or leave full-screen mode.
 
 ![Production Project window with a selected Suno take, lyrics and the first published mix](../images/production-project/workspace.png)
 

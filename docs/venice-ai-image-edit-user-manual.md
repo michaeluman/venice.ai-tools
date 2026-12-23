@@ -42,6 +42,7 @@ venice-ai-image-edit
 ```
 
 The File menu opens an image, saves the selected revision, or quits the editor.
+Use **View → Toggle Full Screen** (`F11`) to enter or leave full-screen mode.
 The Help menu provides **About Venice AI Image Editor…**.
 
 The model catalog loads automatically if the key is available at startup. If

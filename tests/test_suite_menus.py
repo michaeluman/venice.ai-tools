@@ -94,8 +94,8 @@ class SuiteMenuTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls.specs = list(desktop_window_specs())
 
-    def test_every_desktop_application_has_file_quit_and_help_about(self):
-        """Every installed GUI can quit through File and credits its author in Help."""
+    def test_every_desktop_application_has_standard_file_view_and_help_actions(self):
+        """Every GUI can toggle full screen, quit, and show its author credit."""
         self.assertEqual(set(install.APPLICATIONS), {command for command, *_ in self.specs})
         with tempfile.TemporaryDirectory() as directory:
             for command, module, window_class, handlers in self.specs:
@@ -105,6 +105,7 @@ class SuiteMenuTests(unittest.TestCase):
                     menu_actions = menu_bar.actions()
                     menus = {action.text().replace("&", ""): action.menu() for action in menu_actions}
                     self.assertIn("File", menus)
+                    self.assertIn("View", menus)
                     self.assertIn("Help", menus)
                     actions = {action.text().replace("&", ""): action for action in menus["File"].actions()}
                     self.assertEqual(
@@ -124,6 +125,17 @@ class SuiteMenuTests(unittest.TestCase):
                         self.assertRegex(about.call_args.args[2], r"<p>[^<]+</p><p>Author: Michael Uman</p>")
                     window.show()
                     self.app.processEvents()
+                    full_screen_action = next(
+                        action for action in menus["View"].actions()
+                        if action.text().replace("&", "") == "Toggle Full Screen"
+                    )
+                    self.assertEqual(full_screen_action.shortcut().toString(), "F11")
+                    full_screen_action.trigger()
+                    self.app.processEvents()
+                    self.assertTrue(window.isFullScreen())
+                    full_screen_action.trigger()
+                    self.app.processEvents()
+                    self.assertFalse(window.isFullScreen())
                     actions["Quit"].trigger()
                     self.assertFalse(window.isVisible())
 

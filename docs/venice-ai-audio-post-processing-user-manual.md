@@ -269,6 +269,7 @@ history. Undo and redo history persists across project sessions.
 
 The File menu also includes **New Project…** (`Ctrl+N`) and **Quit** with the
 standard platform shortcut (`Ctrl+Q` on Linux and Windows, `Cmd+Q` on macOS).
+Use **View → Toggle Full Screen** (`F11`) to enter or leave full-screen mode.
 The window prompts for unsaved changes when opening, creating or quitting a
 project. **Help → About Audio Post-Processing…** displays application information
 and credits Michael Uman as the author.

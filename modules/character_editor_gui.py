@@ -19,7 +19,7 @@ from modules.character_editor import VIEWS, character_project_paths, generate_ch
 from modules.image_edit import EditImage, EditModel
 from modules.image_edit_gui import IMAGE_FILTER, ImageEditorWindow, ImagePreview, RequestWorker
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu
 from modules.slideshow_project import DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, TextImageModel, fetch_image_models
 from modules.tts import get_venice_api_key
@@ -93,6 +93,7 @@ class CharacterEditorWindow(QMainWindow):
         self.open_action = file_menu.addAction("Open Project…", self._open_project, "Ctrl+O")
         self.save_action = file_menu.addAction("Save Character", self._save, "Ctrl+S")
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         add_about_menu(self, "Venice AI Character Editor",
                        "Create, edit and manage reusable character reference images in global and project libraries.")
         self.library_combo = QComboBox()

@@ -32,7 +32,7 @@ from modules.audio_timeline import SAMPLE_RATE, TimelineEdit
 from modules.audio_timeline_gui import AudioTimelineWidget
 from modules.music_video import OperationCancelled
 from modules.qt_theme import add_theme_menu
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 
 
 class AudioWorker(QThread):
@@ -403,6 +403,7 @@ class AudioPostProcessingWindow(QMainWindow):
         self.save_action.setShortcut(QKeySequence.Save)
         self.save_action.triggered.connect(self._save_project)
         self.quit_action = add_quit_action(self, project_menu)
+        add_full_screen_menu(self)
         self.about_action = add_about_menu(
             self, "Audio Post-Processing", "Local audio waveform editing, stem separation, mixing and enhancement.",
         )

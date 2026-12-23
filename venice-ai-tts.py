@@ -34,7 +34,7 @@ from markdown import markdown
 
 from modules.html_text_extractor import extract_text, extract_text_from_html
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu, theme_stylesheet
 from modules.tts import (
     TTS_MODELS,
@@ -203,6 +203,7 @@ class TextToSpeechWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         file_menu.addAction("Choose Input Files…", self.choose_source_files, "Ctrl+O")
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         add_about_menu(self, "Venice AI Text to Speech",
                        "Convert text and HTML documents to narrated MP3 audio with Venice speech models.")
         add_theme_menu(self, self.settings, on_change=self.apply_style)

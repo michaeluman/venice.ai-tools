@@ -17,7 +17,7 @@ from modules.audio_post_processing_gui import AudioWorker
 from modules.production_project import PROJECT_FILE, ProductionProject, owned_path, read_suno_takes
 from modules.qt_theme import add_theme_menu
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.suno_music_project import PROJECT_SUFFIX
 
 
@@ -36,6 +36,7 @@ class ProductionWindow(QMainWindow):
         self.new_action = menu.addAction("New Production…", self._new, "Ctrl+N")
         self.open_action = menu.addAction("Open Production…", self._open, "Ctrl+O")
         add_quit_action(self, menu)
+        add_full_screen_menu(self)
         add_about_menu(self, "Venice AI Production Project",
                        "Organize Suno recordings, editable audio mixes, and portable non-linear video timelines.")
 

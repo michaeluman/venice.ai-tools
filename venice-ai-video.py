@@ -53,7 +53,7 @@ from PySide6.QtWidgets import (
 
 from modules.music_video import OperationCancelled, run_cancellable
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu, theme_stylesheet
 
 
@@ -3009,6 +3009,7 @@ class VideoWindow(QMainWindow):
         self.load_prompt_action = file_menu.addAction("Open Prompt…", self.load_prompt_text, "Ctrl+O")
         self.save_prompt_action = file_menu.addAction("Save Prompt…", self.save_prompt_text, "Ctrl+S")
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         add_about_menu(self, "Venice AI Video Generator",
                        "Create variable-length image-to-video and text-to-video productions with Venice models.")
 

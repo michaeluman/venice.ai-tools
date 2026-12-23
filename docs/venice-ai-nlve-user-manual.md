@@ -25,6 +25,7 @@ Use **File → New Project** (`Ctrl+N`), **Open Project…** (`Ctrl+O`), or
 **Quit** with the standard platform shortcut (`Ctrl+Q` on Linux and Windows,
 `Cmd+Q` on macOS). Select **Help → About Non-linear Video Editor…** for
 the program description and author credit.
+Use **View → Toggle Full Screen** (`F11`) to enter or leave full-screen mode.
 
 ![Editor window with media bin, preview, clip properties and timeline](../images/nonlinear-video-editor/editor.png)
 

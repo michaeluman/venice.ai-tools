@@ -23,7 +23,7 @@ from modules.image_edit import EditImage, EditModel
 from modules.music_video import OperationCancelled, TITLE_CAPTION_POSITIONS, parse_srt, validate_cues
 from modules.project_wizard import read_lyrics_file
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu
 from modules.slideshow_project import (
     ASPECT_RATIOS, DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, FPS, PROJECT_SUFFIX, TRANSITIONS,
@@ -230,6 +230,7 @@ class SlideshowWindow(QMainWindow):
             action.setShortcut(shortcut)
             self.file_actions.append(action)
         add_quit_action(self, menu)
+        add_full_screen_menu(self)
         settings_menu = self.menuBar().addMenu("Settings")
         self.key_action = settings_menu.addAction("Venice API Key…", self._change_key)
         add_about_menu(self, "Venice AI Music Slideshow",

@@ -42,6 +42,7 @@ suno-ai-music-project
 ```
 
 Use the File menu to create, open or save a project, or quit the application.
+Use **View → Toggle Full Screen** (`F11`) to enter or leave full-screen mode.
 The Help menu provides **About Suno AI Music Project…**.
 
 ![The initial Suno music project window with the project creation and account controls available](../images/suno-music-project/01-startup.png)

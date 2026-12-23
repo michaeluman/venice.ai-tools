@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from modules.music_video import OperationCancelled
 from modules.qt_theme import add_theme_menu
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.video_editor_preview import LivePreviewPlayer, prepare_track_preview
 from modules.video_editor import (
     AUDIO_TRACK_KINDS, Clip, DEFAULT_REVERB_DECAY, EFFECTS, FPS, MAX_BALANCE, MAX_GAIN_DB,
@@ -668,6 +668,7 @@ class VideoEditorWindow(QMainWindow):
             self._action(file_menu, "Save as…", self._save_as, "Ctrl+Shift+S")
         self._action(file_menu, "Output size…", self._output_size)
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         add_about_menu(self, "Non-linear Video Editor",
                        "Edit multitrack video, stills, titles, subtitles and audio, and render local MP4 files.")
         self.undo_action = self._action(edit_menu, "Undo", self._undo, "Ctrl+Z")

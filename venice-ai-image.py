@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 
 from modules.tts import get_venice_api_key
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu, theme_stylesheet
 from modules.venice_pricing import image_unit_price, model_pricing
 from modules.video_project import Character, load_characters
@@ -790,6 +790,7 @@ class ImageGenerationWindow(QMainWindow):
             project_menu.addAction(action)
             self.project_actions.append(action)
         add_quit_action(self, project_menu)
+        add_full_screen_menu(self)
 
         prompt_menu = self.menuBar().addMenu("Prompt")
 

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from modules.image_edit import DEFAULT_MODEL, EditImage, EditModel, EditSession, edit_image, fetch_edit_models
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu
 from modules.tts import get_venice_api_key
 
@@ -93,6 +93,7 @@ class ImageEditorWindow(QMainWindow):
         self.open_action = file_menu.addAction("Open Image…", self.open_image, "Ctrl+O")
         self.save_action = file_menu.addAction("Save Image…", self.save_image, "Ctrl+S")
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         add_about_menu(self, "Venice AI Image Editor",
                        "Compare and iteratively edit images with Venice image models and export revisions.")
         self.settings = QSettings("VeniceAI", "ImageEditor")

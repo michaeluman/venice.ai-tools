@@ -47,7 +47,7 @@ from modules.tts import (
     voices_for_model,
 )
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.qt_theme import add_theme_menu, theme_stylesheet
 
 
@@ -707,6 +707,7 @@ class StoryWriterWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         self.save_story_action = file_menu.addAction("Save Story…", self.save_story, "Ctrl+S")
         add_quit_action(self, file_menu)
+        add_full_screen_menu(self)
         add_about_menu(self, "Venice AI Story Writer",
                        "Write and revise stories with Venice text models, export documents and create narration.")
 

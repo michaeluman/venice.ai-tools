@@ -21,6 +21,17 @@ def add_quit_action(window, file_menu=None):
     return window.quit_action
 
 
+def add_full_screen_menu(window):
+    """Add View → Toggle Full Screen with the suite-wide F11 shortcut."""
+    window.view_menu = window.menuBar().addMenu("&View")
+    window.full_screen_action = window.view_menu.addAction("Toggle &Full Screen")
+    window.full_screen_action.setShortcut(QKeySequence("F11"))
+    window.full_screen_action.triggered.connect(
+        lambda: window.showNormal() if window.isFullScreen() else window.showFullScreen()
+    )
+    return window.full_screen_action
+
+
 def add_about_menu(window, name, purpose):
     """Add Help → About with an application-specific description and author credit."""
     menu = window.menuBar().addMenu("&Help")

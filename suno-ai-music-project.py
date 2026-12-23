@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from modules.qt_theme import add_theme_menu
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_menus import add_about_menu, add_full_screen_menu, add_quit_action
 from modules.suno_guitar_drums import (
     DEFAULT_DRUM_STYLE, guitar_drum_paths, import_guitar, parse_alignment, run_guitar_drums,
 )
@@ -402,6 +402,7 @@ class MusicProjectWindow(QMainWindow):
         self.drums_action = self._action("Guitar to Drums…", self.open_guitar_drums)
         self.folder_action = self._action("Open Project Folder", self.open_folder)
         add_quit_action(self, self.file_menu)
+        add_full_screen_menu(self)
 
         settings_menu = self.menuBar().addMenu("&Settings")
         self.browser_action = settings_menu.addAction("Suno Authorization Browser…")
