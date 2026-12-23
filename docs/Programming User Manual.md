@@ -879,6 +879,17 @@ The caller uses this mapping with `organize_project_document()`. Accepting the d
 | `selection()` | Returns `(model_id, option, duration)`. The option can be `None` if live metadata is missing. |
 | `_set_durations(preferred=None)` | Rebuilds duration choices from the selected model. |
 
+### TitleImageOptions (QComboBox)
+
+`TitleImageOptions()` contains the text-to-image model selector for generated still title cards.
+
+| Method | Behavior |
+| --- | --- |
+| `set_models(models, model_id=None)` | Refreshes the selector from `TextImageModel` objects, preserving the selected or saved ID. Defaults to `venice-sd35` for legacy projects. |
+| `selection()` | Returns `(model_id, option)`. A saved model missing from the current catalog has a `None` option until it becomes available. |
+
+The Video Project Builder persists the still title model as `music_video.title_image_model` in its project document. `project_image_request(paths, prefix, prompt, aspect_ratio, *, image_model=None)` builds the generation request and its hashed cache path. With a selected title model, it respects that model's framing constraints, default resolution and quality. The default SD3.5 request retains its established cache key. Opening-frame generation continues to use the project image default.
+
 ### NewProjectWizard (QWizard)
 
 `NewProjectWizard(parent, parent_folder, default_model, create_project)` builds pages for project location, overall style, rendering and media. The callback accepts `(paths, project_file, data, organize_assets)`.
@@ -887,7 +898,8 @@ Model options are expected to supply `model_id`, `label`, `resolutions`, `aspect
 
 | Method or signal | Behavior |
 | --- | --- |
-| `set_models(models, message="")` | Updates model options, keeps compatible renderer choices, refreshes title model choices and displays the catalog status. |
+| `set_models(models, message="")` | Updates video model options, keeps compatible renderer choices, refreshes video-title choices and displays the catalog status. |
+| `set_image_models(models)` | Refreshes the title-image model dropdown with the live text-to-image catalog. |
 | `set_loading(loading)` | Reflects an active model request and prevents finishing the renderer page during discovery. |
 | `validateCurrentPage()` | Validates the current wizard page. On the last page, assembles project data and invokes the callback after validation and any required file-organization approval. |
 | `refresh_requested()` | Signal requesting the host application's model refresh. |
@@ -1053,7 +1065,9 @@ The slideshow module manages soundtrack-driven presentations in which every slid
 | `plan_slides(seconds, interval)` | Returns the list of `Slide` objects covering the soundtrack duration at the desired interval. Shortens the last slide to fit. |
 | `timeline_frames(slides, seconds)` | Returns a list of frame counts totaling the soundtrack length rounded up to whole frames. The last slide is extended or shortened as needed. |
 | `frame_size(settings, image=False)` | Returns `(width, height)` for the selected canvas. For image generation it accepts positive integer aspect ratios and uses a 1,024-pixel long edge rounded to multiples of 64. Video dimensions follow the configured resolution and aspect ratio. |
+| `fetch_text_image_models(api_key, *, timeout=30)` | Discovers the live text-to-image catalog, returning `TextImageModel` objects with constraints and pricing. |
 | `fetch_image_models(api_key)` | Discovers text-to-image models and edit models, returning `(text_models, edit_models)` lists. |
+| `text_image_payload(settings, prompt, model)` | Builds the text-to-image request with the selected model's sizing fields. Used by still generation and video-project title requests. |
 | `slide_inputs(project, slide, characters)` | Returns `(prompt, references)` using overall style, selected character descriptions resolved by selection key, and ordered, deduplicated paths to single images or combined reference sheets. Validates reference mode and nonempty instructions. |
 | `image_plan(project, slide, characters)` | Returns `(destination, prompt, references)`. For a manual image it returns the existing path, empty prompt and empty reference list. Generated stills use a signature-based filename for cache reuse. |
 | `title_plan(project)` | Returns the equivalent plan for the existing or generated title still, or `None` when the title is disabled. |
@@ -1079,7 +1093,6 @@ For projects without a `transition` setting, `"fade_in_out"` is the default, ret
 | --- | --- |
 | `_atomic_text(path, text)` | Publishes sidecar text atomically. |
 | `_image_signature(project, prompt, references, identity, revision)` | Hashes generation inputs for cache identity. |
-| `_text_payload(settings, prompt, model)` | Chooses model-appropriate sizing fields and produces the text-image request. |
 | `_render_still(ffmpeg, image, output, frames, size, fade, cancel, caption_filter="", *, transition="fade_in_out", next_image=None, next_frames=0)` | Encodes a still for its exact frame count and, for `xfade` effects, blends into the supplied next image before the scheduled boundary. |
 
 ### Example — plan a soundtrack-length slideshow

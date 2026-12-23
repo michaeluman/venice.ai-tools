@@ -95,6 +95,8 @@ long-form visual production. Establish an overall visual style, write the action
 for each scene, and select recurring characters from the global or project-specific library.
 Text-to-video, image-to-video, and reference-to-video models open up different
 approaches to visual storytelling.
+The project can generate an opening still or video title with its own selected
+Venice model.
 
 In image-to-video mode, the final frame of one scene becomes the starting frame
 of the next, helping build continuity across a longer sequence. Compatible

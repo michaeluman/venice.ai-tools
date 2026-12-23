@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from modules.music_video import normalize_caption_text
+from modules.slideshow_project import DEFAULT_TEXT_MODEL, TextImageModel
 from modules.video_project import (
     loose_project_assets, new_project_paths, plan_scene_durations, probe_audio_duration,
     project_slug, supported_scene_durations,
@@ -226,6 +227,39 @@ class TitleVideoOptions(QWidget):
             self.duration.setCurrentIndex(self.duration.findData(5))
 
 
+class TitleImageOptions(QComboBox):
+    """Choose a text-to-image title model, including a previously saved selection."""
+
+    def __init__(self):
+        super().__init__()
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(22)
+        self.set_models([])
+
+    def set_models(self, models, model_id=None):
+        """Refresh the image catalog while retaining the current or saved model ID."""
+        if model_id is None:
+            model_id, _ = self.currentData() or (DEFAULT_TEXT_MODEL, None)
+        model_id = model_id or DEFAULT_TEXT_MODEL
+        models = models or [TextImageModel(DEFAULT_TEXT_MODEL, "Venice SD3.5")]
+        previous = self.blockSignals(True)
+        self.clear()
+        selected = -1
+        for option in models:
+            self.addItem(f"{option.name} ({option.model_id})", (option.model_id, option))
+            if option.model_id == model_id:
+                selected = self.count() - 1
+        if selected < 0:
+            self.addItem(f"{model_id} (saved; refresh models)", (model_id, None))
+            selected = self.count() - 1
+        self.setCurrentIndex(selected)
+        self.blockSignals(previous)
+
+    def selection(self):
+        """Return the selected model ID and its available generation metadata."""
+        return self.currentData()
+
+
 class _PathField(QWidget):
     """A path field with a file or directory picker."""
 
@@ -335,6 +369,7 @@ class NewProjectWizard(QWizard):
         self.title_source.addItem("Still image", "image")
         self.title_source.addItem("Generate a video", "generate")
         self.title_video = TitleVideoOptions()
+        self.title_image_model = TitleImageOptions()
         self.title_prompt = QPlainTextEdit()
         self.title_prompt.setReadOnly(True)
         self.title_prompt.setMaximumHeight(74)
@@ -360,6 +395,7 @@ class NewProjectWizard(QWizard):
         self.media.addRow(self.title_enabled)
         self.media.addRow("Title card source", self.title_source)
         self.media.addRow("Title image", self.title)
+        self.media.addRow("Title image model", self.title_image_model)
         self.media.addRow("Title duration", self.title_duration)
         self.media.addRow(self.title_video)
         self.media.addRow("Title prompt", self.title_prompt)
@@ -402,6 +438,10 @@ class NewProjectWizard(QWizard):
         self.title_video.set_models(models)
         self.model_note.setText(message or ("" if models else "Refresh Models to choose from the live Venice catalog."))
         self._update_media()
+
+    def set_image_models(self, models):
+        """Refresh text-to-image choices for generated still title cards."""
+        self.title_image_model.set_models(models)
 
     def set_loading(self, loading):
         """Reflect the status of an in-flight catalog request."""
@@ -461,6 +501,7 @@ class NewProjectWizard(QWizard):
         self.media.setRowVisible(self.title_caption, title_enabled)
         for widget in (self.title, self.title_duration):
             self.media.setRowVisible(widget, title_enabled and not generate_title)
+        self.media.setRowVisible(self.title_image_model, title_enabled and not generate_title and not self.title.text())
         self.media.setRowVisible(self.title_video, generate_title)
         self.media.setRowVisible(self.title_prompt, title_enabled and (generate_title or not self.title.text()))
 
@@ -479,6 +520,7 @@ class NewProjectWizard(QWizard):
         title_source = self.title_source.currentData() if title_enabled else "none"
         title_image = ""
         title_model = ""
+        title_image_model = ""
         title_duration = self.title_duration.value()
         if title_source == "generate":
             title_model, title_option, title_duration = self.title_video.selection()
@@ -494,6 +536,9 @@ class NewProjectWizard(QWizard):
             else:
                 if not style:
                     raise ValueError("Enter an overall video style to use as the title image prompt.")
+                title_image_model, option_image = self.title_image_model.selection()
+                if option_image is None:
+                    raise ValueError("Refresh Models and choose an available title image model.")
                 title_source = "generate_image"
         soundtrack = self.soundtrack.text()
         if soundtrack and Path(soundtrack).suffix.lower() not in {".mp3", ".wav"}:
@@ -526,6 +571,7 @@ class NewProjectWizard(QWizard):
                 "lyrics_text": lyrics_text,
                 "title_source": title_source,
                 "title_video_model": title_model,
+                "title_image_model": title_image_model,
                 "title_image_path": title_image,
                 "title_duration_seconds": title_duration,
                 "title_caption": normalize_caption_text(self.title_caption.toPlainText()) if title_enabled else "",
