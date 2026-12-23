@@ -11,18 +11,18 @@ front, side and back view from text or reference images, and refine any of the t
 
 ## 1. Installation and startup
 
-Install the dependencies using the [repository installation guide](../README.md#installation).
-From the activated Python environment, launch the editor.
+Follow the [suite installation guide](../README.md#installation), then open
+**Venice AI Character Editor** from the applications menu or run:
 
 ```bash
-python venice-ai-character-editor.py
+venice-ai-character-editor
 ```
 
 To open a particular project's character library directly, supply its project JSON.
 
 ```bash
-python venice-ai-character-editor.py "/path/to/project/song.venice-video-project.json"
-python venice-ai-character-editor.py "/path/to/project/song.venice-slideshow-project.json"
+venice-ai-character-editor "/path/to/project/song.venice-video-project.json"
+venice-ai-character-editor "/path/to/project/song.venice-slideshow-project.json"
 ```
 
 Suno music project JSON files can also be opened to prepare character assets

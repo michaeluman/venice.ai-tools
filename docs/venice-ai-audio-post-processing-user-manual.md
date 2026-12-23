@@ -12,14 +12,11 @@ its extracted stems and timeline position.
 
 ## Installation and launch
 
-From the repository root, activate the shared Python environment and install
-the existing dependencies:
+Follow the [suite installation guide](../README.md#installation), then open
+**Venice AI Audio Post-Processing** from the applications menu or run:
 
 ```bash
-source .venv/bin/activate
-pip install -r requirements.txt
-sudo apt install ffmpeg
-python venice-ai-audio-post-processing.py
+venice-ai-audio-post-processing
 ```
 
 The application uses FFmpeg, FFprobe, NumPy, PySide6, PyQtGraph, PyAV and Demucs. The first
@@ -27,7 +24,7 @@ extraction may need internet access to download model weights. Afterwards,
 cached models can run locally. No Venice or Suno API keys are required. A CPU
 can perform separation, although a compatible GPU can speed up the process.
 
-The optional argument to `python venice-ai-audio-post-processing.py` is an
+The optional argument to `venice-ai-audio-post-processing` is an
 existing audio `project.json`. When working in a
 [Production Project](venice-ai-production-user-manual.md), use **Open Audio
 Post-Processing** to open the imported Suno take. Save your edits here before
@@ -311,9 +308,10 @@ exports. Store project recordings and generated media outside the repository.
 
 - **FFmpeg missing:** Install FFmpeg and confirm that `ffmpeg -version` and
   `ffprobe -version` work in the active terminal.
-- **Demucs failure:** Activate the shared virtual environment. Confirm that
-  `python -m demucs --help` works. The first use requires model weights; check
-  the network connection or retry after installing the shared dependencies.
+- **Demucs failure:** Verify Demucs with
+  `"<install-directory>/current/venv/bin/python" -m demucs --help`. For a source
+  checkout, use its virtual environment's Python. The first use requires model
+  weights. Check the network connection or retry after installing the shared dependencies.
 - **No audible tracks:** Unmute a track or change the solo selections.
 - **Output sounds unchanged:** Check whether graphic EQ is bypassed and whether the
   selected track is audible in the preview. Prepare a new mix after changing

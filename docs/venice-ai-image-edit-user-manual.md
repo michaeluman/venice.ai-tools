@@ -17,14 +17,8 @@ You need Python 3.10 or newer, a Venice API key, sufficient API balance for imag
 edits, and a desktop environment supported by PySide6. The shared Python
 dependencies include PySide6, Requests and Pillow.
 
-From the repository root, activate your existing Python environment or create
-one and install the repository dependencies.
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+Follow the [suite installation guide](../README.md#installation) to install
+the editor and its dependencies.
 
 Provide your API key through the `VENICE_API_KEY` environment variable. The
 editor also accepts a key in a local `.env` or `venice.env` file, or directly
@@ -41,10 +35,10 @@ editing workspace for individual character views. In that session, use
 
 ## 2. Start the editor and choose a model
 
-Launch the GUI from the repository root.
+Open **Venice AI Image Editor** from the applications menu or run:
 
 ```bash
-python venice-ai-image-edit.py
+venice-ai-image-edit
 ```
 
 The model catalog loads automatically if the key is available at startup. If
@@ -219,14 +213,14 @@ The same program supports command-line use without opening the GUI. With
 editing models, base USD prices and privacy labels.
 
 ```bash
-python venice-ai-image-edit.py --list-models
+venice-ai-image-edit --list-models
 ```
 
 Perform an individual edit from the terminal. Replace the example input and
 output filenames with your own image paths.
 
 ```bash
-python venice-ai-image-edit.py \
+venice-ai-image-edit \
     --input cherry-blossoms.jpg \
     --output cherry-blossoms-edit-01.png \
     --model firered-image-edit \
@@ -236,7 +230,7 @@ python venice-ai-image-edit.py \
 Repeat `--prompt` to perform consecutive edits on the previous API result.
 
 ```bash
-python venice-ai-image-edit.py \
+venice-ai-image-edit \
     --input cherry-blossoms.jpg \
     --output cherry-blossoms-final.png \
     --model firered-image-edit \

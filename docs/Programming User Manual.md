@@ -32,7 +32,10 @@ Programmer reference for the shared Python modules
 
 This manual documents the shared `modules` package, its locally implemented functions and classes, their method signatures, return values, relevant side effects and example integrations. The desktop entry points are covered in the architecture overview. The task-specific application code and end-user instructions remain available in their respective source files and manuals.
 
-The repository requires Python 3.10 or later. Run these commands from the repository root.
+The repository requires Python 3.10 or later. The examples in this manual run
+from a source checkout. For desktop shortcuts and commands on `PATH`, see the
+[Linux installer](../README.md#install-for-the-current-linux-user).
+Run these development setup commands from the repository root.
 
 ```bash
 python3 -m venv .venv

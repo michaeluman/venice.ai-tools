@@ -7,14 +7,15 @@ the same source can appear in several places with different trims and effects.
 
 ## Start the editor
 
-Install the repository's shared Python dependencies and FFmpeg/FFprobe as
-described in the [README](../README.md#installation). FFmpeg needs the libx264
-encoder, libass subtitles filter and afir convolution filter for reverb. Then run:
+Follow the [suite installation guide](../README.md#installation). FFmpeg needs
+the libx264 encoder, libass subtitles filter and afir convolution filter for
+reverb. Open **Venice AI Non-linear Video Editor** from the applications menu
+or run:
 
 ```bash
-python venice-ai-nlve.py
+venice-ai-nlve
 # Or open a saved timeline directly:
-python venice-ai-nlve.py path/to/film.nlve.json
+venice-ai-nlve path/to/film.nlve.json
 ```
 
 The editor does not require a Venice or Suno account. It uses a fixed 30 fps
@@ -27,7 +28,7 @@ selected clip's properties are on the right. The shared timeline is below
 these panels. Drag the splitter handles to resize the panels.
 
 To open an existing timeline at startup, pass its `.nlve.json` path to
-`python venice-ai-nlve.py`. For a timeline inside a
+`venice-ai-nlve`. For a timeline inside a
 [Production Project](venice-ai-production-user-manual.md), use **Open NLVE
 Timeline** in the production window. That starts the timeline with the chosen
 mix and copies external media imports into the production. **Clips → View

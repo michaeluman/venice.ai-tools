@@ -1,6 +1,6 @@
 # Suno Library CLI
 
-The `suno-library.py` command-line utility reads completed songs in your own
+The `suno-library` command-line utility reads completed songs in your own
 Suno account, exports metadata and lyrics, keeps a local SQLite catalog, and
 downloads MP3 or WAV audio for local playback. It uses the same official MCP
 connection as the Suno Music Project GUI. Credit-required downloads need your
@@ -8,19 +8,14 @@ explicit approval.
 
 ## Setup and browser profiles
 
-From the repository root, activate the suite's virtual environment:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
+Follow the [suite installation guide](../README.md#installation) to add
+`suno-library` to your terminal.
 
 In the Suno Music Project GUI, select **Settings → Suno Authorization Browser…**
 and choose your preferred Chrome profile (or the system browser).
 
 ```bash
-python suno-library.py login
+suno-library login
 ```
 
 When needed, this opens the selected profile; the existing saved OAuth grant
@@ -39,7 +34,7 @@ simultaneous account sessions are not supported.
 
 For remote authorization, use the shared manual callback flow:
 ```bash
-python suno-library.py --no-browser login
+suno-library --no-browser login
 ```
 Open the printed URL in any browser, authorize and paste the final redirect
 URL into the terminal when requested. See [Suno OAuth setup](suno-oauth-setup.md).
@@ -49,22 +44,22 @@ with `ffplay` on your `PATH` (on Ubuntu or Debian, `sudo apt install ffmpeg`).
 ## Commands
 
 ```bash
-python suno-library.py list
-python suno-library.py list --visibility private
-python suno-library.py list --downloaded
-python suno-library.py search "Splashing Down"
-python suno-library.py versions "Splashing Down"
-python suno-library.py export --format json -o songs.json
-python suno-library.py export --format csv -o songs.csv
-python suno-library.py lyrics "A Perfect World" -o lyrics.txt
-python suno-library.py lyrics TRACK_UUID -o lyrics.txt
-python suno-library.py sync
-python suno-library.py sync --with-lyrics
-python suno-library.py list --offline
-python suno-library.py search "Splashing Down" --offline
-python suno-library.py export --offline --format json -o catalog.json
-python suno-library.py link TRACK_UUID ~/Videos/A-Perfect-World/project.json
-python suno-library.py tools
+suno-library list
+suno-library list --visibility private
+suno-library list --downloaded
+suno-library search "Splashing Down"
+suno-library versions "Splashing Down"
+suno-library export --format json -o songs.json
+suno-library export --format csv -o songs.csv
+suno-library lyrics "A Perfect World" -o lyrics.txt
+suno-library lyrics TRACK_UUID -o lyrics.txt
+suno-library sync
+suno-library sync --with-lyrics
+suno-library list --offline
+suno-library search "Splashing Down" --offline
+suno-library export --offline --format json -o catalog.json
+suno-library link TRACK_UUID ~/Videos/A-Perfect-World/project.json
+suno-library tools
 ```
 
 The CLI follows the server's pagination cursor (up to 50 songs per request)
@@ -90,9 +85,9 @@ offline filtering is limited to title/style search.
 
 To use a different catalog, specify global flags before the subcommand:
 ```bash
-python suno-library.py --db ~/Music/suno-personal.sqlite3 sync
-python suno-library.py --db ~/Music/suno-personal.sqlite3 list --offline
-python suno-library.py --state-dir ~/.local/state/suno-work sync
+suno-library --db ~/Music/suno-personal.sqlite3 sync
+suno-library --db ~/Music/suno-personal.sqlite3 list --offline
+suno-library --state-dir ~/.local/state/suno-work sync
 ```
 
 ## Check and download audio
@@ -110,13 +105,13 @@ re-downloading an unlocked song in an available format uses no additional
 download credit. WAV availability depends on your plan.
 
 ```bash
-python suno-library.py versions "A Perfect World"
-python suno-library.py check-download "A Perfect World" --format both
-python suno-library.py check-download "A Perfect World" --version 2 --format both
-python suno-library.py download TRACK_UUID --format mp3
-python suno-library.py download "A Perfect World" --version 2 --format both --free-only
-python suno-library.py download TRACK_UUID --format wav --free-only
-python suno-library.py download TRACK_UUID --format both --directory ~/Music/Suno
+suno-library versions "A Perfect World"
+suno-library check-download "A Perfect World" --format both
+suno-library check-download "A Perfect World" --version 2 --format both
+suno-library download TRACK_UUID --format mp3
+suno-library download "A Perfect World" --version 2 --format both --free-only
+suno-library download TRACK_UUID --format wav --free-only
+suno-library download TRACK_UUID --format both --directory ~/Music/Suno
 ```
 
 `check-download` asks Suno about the specified format without confirming a
@@ -148,9 +143,9 @@ be used for offline playback.
 ## Play saved audio
 
 ```bash
-python suno-library.py play "A Perfect World"
-python suno-library.py play TRACK_UUID --format wav
-python suno-library.py play TRACK_UUID --directory ~/Music/Suno
+suno-library play "A Perfect World"
+suno-library play TRACK_UUID --format wav
+suno-library play TRACK_UUID --directory ~/Music/Suno
 ```
 
 The `play` command runs `ffplay` in the terminal and uses local saved files.

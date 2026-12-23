@@ -5,12 +5,11 @@ visible writing. The app accepts local PNG, JPEG, and WebP images up to 25 MB.
 
 ## Open the app
 
-After [installing the repository dependencies](../README.md#installation),
-activate the shared Python environment and run from the repository root.
-
-```bash
-python venice-ai-image-to-text.py
-```
+Run `venice-ai-image-to-text` after using the
+[Linux installer](../README.md#install-for-the-current-linux-user). You can also
+choose **Venice AI Image to Text** in the applications menu. From the source
+checkout, activate the shared Python environment and run
+`python venice-ai-image-to-text.py`.
 
 Set `VENICE_API_KEY` in your environment or in a local `.env` or `venice.env`
 file. You can also enter it in **Venice API key** in the desktop app.
@@ -44,10 +43,10 @@ to select a model. `--estimate-only` fetches model pricing and reads the image
 locally. It sends no image to Venice.
 
 ```bash
-python venice-ai-image-to-text.py --list-models
-python venice-ai-image-to-text.py ./reference.png --model venice-uncensored-1-2 \
+venice-ai-image-to-text --list-models
+venice-ai-image-to-text ./reference.png --model venice-uncensored-1-2 \
     --prompt "Write concise alt text." --max-tokens 1024 --estimate-only
-python venice-ai-image-to-text.py ./reference.png --model venice-uncensored-1-2 \
+venice-ai-image-to-text ./reference.png --model venice-uncensored-1-2 \
     --prompt "Write concise alt text." --max-tokens 1024 > description.txt
 ```
 

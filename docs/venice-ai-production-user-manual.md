@@ -7,11 +7,11 @@ published mixes, and media imported into NLVE.
 
 ## Start a production
 
-Install the shared Python dependencies and FFmpeg/FFprobe as described in the
-[README](../README.md#installation). From the repository root, run:
+Follow the [suite installation guide](../README.md#installation), then open
+**Venice AI Production Project** from the applications menu or run:
 
 ```bash
-python venice-ai-production.py
+venice-ai-production
 ```
 
 Choose **Project → New Production…**, enter a name, and choose its parent
