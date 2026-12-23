@@ -14,9 +14,11 @@ from unittest.mock import patch
 
 import numpy as np
 
+from modules.audio_eq_presets import BUILTIN_EQ_PRESETS, EQPresetLibrary
 from modules.audio_post_processing import (
-    AudioProject, AudioTrack, SAMPLE_RATE, STEM_MODELS, TrackSettings, active_tracks,
-    build_waveforms, create_project, export_stems, import_recordings, render_mix, render_track, separate_project,
+    AudioProject, AudioTrack, GRAPHIC_EQ_FREQUENCIES, SAMPLE_RATE, STEM_MODELS, TrackSettings, active_tracks,
+    build_waveforms, create_project, export_stems, import_recordings, prepare_playback, render_mix, render_track,
+    separate_project,
 )
 from modules.audio_timeline import AudioTimeline, TimelineEdit
 from modules.music_video import OperationCancelled
@@ -41,6 +43,42 @@ def read_audio(path):
         "ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "2", "-",
     ])
     return np.frombuffer(data, dtype="<f4").reshape(-1, 2)
+
+
+class EQPresetLibraryTests(unittest.TestCase):
+    """Test user preset storage independently of an audio project or device."""
+
+    def test_custom_presets_round_trip_and_protect_names(self):
+        """Named curves persist and case-insensitive collisions require an explicit overwrite."""
+        from PySide6.QtCore import QSettings
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "presets.ini")
+            library = EQPresetLibrary(QSettings(path, QSettings.IniFormat))
+            self.assertEqual(library.custom_presets(), {})
+            for gains in BUILTIN_EQ_PRESETS.values():
+                self.assertEqual(TrackSettings(graphic_eq=gains).graphic_eq, gains)
+            name = library.save("  Studio / Vocals  ", BUILTIN_EQ_PRESETS["Vocals"])
+            self.assertEqual(name, "Studio / Vocals")
+            reopened = EQPresetLibrary(QSettings(path, QSettings.IniFormat))
+            self.assertEqual(reopened.custom_presets(), {name: BUILTIN_EQ_PRESETS["Vocals"]})
+            reopened.save("My drums", BUILTIN_EQ_PRESETS["Drums"])
+            self.assertEqual(len(library.custom_presets()), 2)
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                library.save("studio / vocals", BUILTIN_EQ_PRESETS["Bass"])
+            library.save(name, BUILTIN_EQ_PRESETS["Bass"], overwrite=True)
+            self.assertEqual(reopened.custom_presets()[name], BUILTIN_EQ_PRESETS["Bass"])
+            for invalid in ("", "   ", "vOcAlS"):
+                with self.subTest(name=invalid), self.assertRaises(ValueError):
+                    library.save(invalid, BUILTIN_EQ_PRESETS["Flat"], overwrite=True)
+            with self.assertRaises(ValueError):
+                library.save("Invalid", (0,) * 9)
+            with self.assertRaises(ValueError):
+                library.delete("Flat")
+            reopened.settings.setValue("graphic_eq_presets/invalid", "malformed")
+            reopened.settings.sync()
+            library.delete("MY DRUMS")
+            self.assertEqual(reopened.custom_presets(), {name: BUILTIN_EQ_PRESETS["Bass"]})
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
@@ -142,6 +180,133 @@ class AudioProcessingTests(unittest.TestCase):
         files = list(folder.glob("*.wav"))
         self.assertEqual(len(files), 1)
         self.assertGreater(np.max(np.abs(read_audio(files[0]))), 0)
+
+    def test_graphic_eq_render_and_persistence(self):
+        """Band gain, bypass and project migration work with actual rendered audio."""
+        track = self.project.tracks[0]
+        write_tone(track.path, 1000, amplitude=0.1)
+        gains = (0, 0, 0, 0, 0, 6, 0, 0, 0, 0)
+        settings = TrackSettings(graphic_eq=gains)
+        track = replace(track, settings=settings)
+        self.project.tracks[0] = track
+        self.project.timeline = self.project.timeline.append(
+            TimelineEdit("silence", 0, 1000), SAMPLE_RATE)
+        self.project.save()
+        project = AudioProject.load(self.project.project_file)
+        self.assertEqual(project.tracks[0].settings, settings)
+        reference = read_audio(render_track(track, self.root / "source-preview.wav",
+                                            project=project, enhancements=False))
+        boosted = read_audio(render_mix(project, self.root / "boosted.wav"))
+        change = 20 * np.log10(np.linalg.norm(boosted[2000:]) / np.linalg.norm(reference[2000:]))
+        self.assertAlmostEqual(float(change), 6, places=2)
+        stems = export_stems(project, self.root)
+        np.testing.assert_allclose(read_audio(stems / "01-Original.wav"), boosted, atol=2e-7)
+        selection = read_audio(render_mix(project, self.root / "eq-selection.wav", frame_range=(2000, 4000)))
+        np.testing.assert_allclose(selection, boosted[2000:4000], atol=2e-7)
+
+        cut = replace(settings, graphic_eq=tuple(-gain for gain in gains))
+        attenuated = read_audio(render_track(replace(track, settings=cut), self.root / "cut.wav", project=project))
+        change = 20 * np.log10(np.linalg.norm(attenuated[2000:]) / np.linalg.norm(reference[2000:]))
+        self.assertAlmostEqual(float(change), -6, places=2)
+        bypass = replace(settings, graphic_eq_bypass=True)
+        project.tracks[0] = replace(track, settings=bypass)
+        project.save()
+        reopened = AudioProject.load(project.project_file)
+        self.assertEqual(reopened.tracks[0].settings, bypass)
+        np.testing.assert_array_equal(read_audio(render_mix(reopened, self.root / "bypass.wav")), reference)
+
+        payload = json.loads(project.project_file.read_text())
+        payload["tracks"][0]["settings"].pop("graphic_eq")
+        payload["tracks"][0]["settings"].pop("graphic_eq_bypass")
+        project.project_file.write_text(json.dumps(payload))
+        self.assertEqual(AudioProject.load(project.project_file).tracks[0].settings, TrackSettings())
+        for invalid in (None, [0] * 9, [19] * 10, [False] * 10, [0.5] * 10):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                TrackSettings(graphic_eq=invalid)
+
+    def test_live_eq_spectrum_tracks_current_band_gains(self):
+        """During a mix preview, changing one band's gain immediately changes its spectrum."""
+        from modules.audio_playback import PlaybackMixer
+        from modules.audio_spectrum_gui import FFT_FRAMES, spectrum_db
+
+        write_tone(self.project.source, 1000, amplitude=0.05)
+        backing = self.root / "bass.wav"
+        write_tone(backing, 125, amplitude=0.05)
+        project = import_recordings(self.project, [backing], 0)
+        preview = prepare_playback(project, self.root, frame_range=(1000, SAMPLE_RATE))
+        mixer = PlaybackMixer(preview)
+        self.assertEqual(preview.frames, SAMPLE_RATE - 1000)
+        self.assertEqual(len(preview.tracks), 2)
+        flat = mixer.read(preview.start, FFT_FRAMES)
+        frequencies, baseline = spectrum_db(flat)
+        high = np.argmin(np.abs(frequencies - 1000))
+        low = np.argmin(np.abs(frequencies - 125))
+        gains = (0, 0, 0, 0, 0, 6, 0, 0, 0, 0)
+        settings = TrackSettings(graphic_eq=gains)
+        mixer.update_eq("Original", settings)
+        boosted = mixer.read(preview.start + FFT_FRAMES, FFT_FRAMES)
+        _, levels = spectrum_db(boosted)
+        self.assertAlmostEqual(float(levels[high] - baseline[high]), 6.0, places=1)
+        self.assertAlmostEqual(float(levels[low] - baseline[low]), 0.0, places=1)
+        mixer.update_eq("Original", replace(settings, graphic_eq_bypass=True))
+        bypassed = mixer.read(preview.start + 2 * FFT_FRAMES, FFT_FRAMES)
+        _, levels = spectrum_db(bypassed)
+        self.assertAlmostEqual(float(levels[high] - baseline[high]), 0.0, places=1)
+        _, opposite_channels = spectrum_db(np.column_stack((flat[:, 0], -flat[:, 0])))
+        np.testing.assert_allclose(opposite_channels, baseline, atol=1e-5)
+        del mixer
+
+        short_preview = prepare_playback(project, self.root, track=project.tracks[0],
+                                         frame_range=(1000, 1001), enhancements=False)
+        short_mixer = PlaybackMixer(short_preview)
+        repeated = short_mixer.read(short_preview.start, FFT_FRAMES, loop=True)
+        self.assertEqual(repeated.shape, (FFT_FRAMES, 2))
+        np.testing.assert_array_equal(repeated, np.broadcast_to(repeated[0], repeated.shape))
+        del short_mixer
+
+    def test_live_playback_changes_do_not_restart_transport(self):
+        """Buffered playback accepts EQ changes without restarting or re-rendering the audio."""
+        from PySide6.QtMultimedia import QtAudio
+        from PySide6.QtWidgets import QApplication
+        from modules.audio_playback import AudioPreviewPlayer, BYTES_PER_FRAME, QUEUE_FRAMES
+
+        self.__class__.qt_app = QApplication.instance() or QApplication([])
+        write_tone(self.project.source, 1000, amplitude=0.05)
+        preview = prepare_playback(self.project, self.root)
+        player = AudioPreviewPlayer()
+        self.addCleanup(player.clear)
+        player.load(preview)
+        played = []
+        player.samplesReady.connect(played.append)
+        with patch("modules.audio_playback.QAudioSink") as sink_class:
+            sink = sink_class.return_value
+            sink.error.return_value = QtAudio.Error.NoError
+            sink.state.return_value = QtAudio.State.ActiveState
+            sink.bytesFree.return_value = QUEUE_FRAMES * BYTES_PER_FRAME
+            sink.processedUSecs.return_value = 0
+            sink.start.return_value.write.side_effect = len
+            player.play()
+            self.assertTrue(player.playing)
+            first_rms = float(np.sqrt(np.mean(played[-1] ** 2)))
+            before = player._submitted // BYTES_PER_FRAME
+            gain = TrackSettings(graphic_eq=(0, 0, 0, 0, 0, 6, 0, 0, 0, 0))
+            player.update_eq("Original", gain)
+            sink.processedUSecs.return_value = round(before * 1_000_000 / SAMPLE_RATE)
+            player._pump()
+            self.assertTrue(player.playing)
+            self.assertGreaterEqual(player.position, before)
+            self.assertGreater(float(np.sqrt(np.mean(played[-1] ** 2))), first_rms * 1.8)
+            sink.start.assert_called_once()
+            player.pause()
+            self.assertFalse(player.playing)
+            player.seek(1500)
+            self.assertEqual(player.position, 1500)
+            player.play()
+            self.assertTrue(player.playing)
+            player.stop()
+            self.assertEqual(player.position, 0)
+            player.clear()
+        self.assertFalse(preview.directory.exists())
 
     def test_cancellation_and_protected_source(self):
         """Cancelled renders leave old outputs and user-owned source audio intact."""
@@ -361,6 +526,127 @@ class AudioProcessingTests(unittest.TestCase):
         with patch("modules.audio_post_processing_gui.QMessageBox.question", return_value=QMessageBox.Discard):
             window.quit_action.trigger()
         self.assertFalse(window.isVisible())
+
+    def test_graphic_eq_controls_follow_mixer_tracks(self):
+        """EQ controls edit independent tracks and stay synchronized with mixer selection."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from modules.audio_post_processing_gui import AudioPostProcessingWindow
+
+        self.__class__.qt_app = QApplication.instance() or QApplication([])
+        second = self.root / "backing.wav"
+        write_tone(second, 125)
+        project = import_recordings(self.project, [second], 0)
+        window = AudioPostProcessingWindow()
+        self.addCleanup(window.close)
+        self.assertFalse(window.eq_page.isEnabled())
+        with patch.object(window, "_queue_waveforms"):
+            window._apply_project(project)
+        window.tabs.setCurrentWidget(window.eq_page)
+        self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Graphic Equalizer")
+        self.assertEqual(len(window.eq_sliders), len(GRAPHIC_EQ_FREQUENCIES))
+        self.assertTrue(window.eq_page.isEnabled())
+        window.eq_sliders[0].setValue(-5)
+        window.eq_values[5].setValue(7)
+        self.assertEqual(window.eq_values[0].value(), -5)
+        self.assertEqual(window.eq_sliders[5].value(), 7)
+        first_eq = project.tracks[0].settings.graphic_eq
+        self.assertEqual(first_eq, (-5, 0, 0, 0, 0, 7, 0, 0, 0, 0))
+        self.assertTrue(window.dirty)
+        window.eq_bypass.setChecked(True)
+        window.eq_track_combo.setCurrentIndex(1)
+        self.assertEqual(window.table.currentRow(), 1)
+        self.assertEqual(window.recording_combo.currentData(), project.tracks[1].recording_id)
+        self.assertFalse(window.eq_bypass.isChecked())
+        self.assertEqual(window.eq_values[0].value(), 0)
+        window.eq_values[2].setValue(4)
+        self.assertEqual(project.tracks[1].settings.graphic_eq[2], 4)
+        self.assertEqual(project.tracks[0].settings.graphic_eq, first_eq)
+        with patch.object(window, "_render_preview") as preview:
+            window.preview_track_button.click()
+        self.assertEqual(preview.call_args.args[2], project.tracks[1])
+        window.table.setCurrentCell(0, 0)
+        self.assertEqual(window.eq_track_combo.currentIndex(), 0)
+        self.assertTrue(window.eq_bypass.isChecked())
+        self.assertEqual(window.eq_values[5].value(), 7)
+        window.eq_reset.click()
+        self.assertEqual(project.tracks[0].settings.graphic_eq, TrackSettings().graphic_eq)
+        self.assertTrue(project.tracks[0].settings.graphic_eq_bypass)
+        window._reset_effects()
+        self.assertFalse(window.eq_bypass.isChecked())
+        self.assertTrue(window._save_project())
+        self.assertEqual(AudioProject.load(project.project_file).tracks, project.tracks)
+
+    def test_graphic_eq_presets_apply_save_and_delete(self):
+        """Presets update only the selected EQ and can be reused or removed across projects."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from modules.audio_post_processing_gui import AudioPostProcessingWindow
+
+        self.__class__.qt_app = QApplication.instance() or QApplication([])
+        library = EQPresetLibrary(QSettings(str(self.root / "eq.ini"), QSettings.IniFormat))
+        second = self.root / "backing.wav"
+        write_tone(second, 125)
+        project = import_recordings(self.project, [second], 0)
+        project.tracks[0] = replace(project.tracks[0], settings=TrackSettings(gain=3, pan=20))
+        with patch("modules.audio_post_processing_gui.EQPresetLibrary", return_value=library):
+            window = AudioPostProcessingWindow()
+        self.addCleanup(window.close)
+        self.addCleanup(setattr, window, "dirty", False)
+        with patch.object(window, "_queue_waveforms"):
+            window._apply_project(project)
+        window.tabs.setCurrentWidget(window.eq_page)
+        combo = window.eq_preset_combo
+        self.assertEqual(combo.currentData(), "Flat")
+        self.assertFalse(window.eq_delete_preset.isEnabled())
+        index = combo.findData("Vocals")
+        combo.setCurrentIndex(index)
+        with patch.object(window.player, "update_eq") as live_update:
+            combo.activated.emit(index)
+        settings = project.tracks[0].settings
+        live_update.assert_called_once_with(project.tracks[0].name, settings)
+        self.assertEqual(settings.graphic_eq, BUILTIN_EQ_PRESETS["Vocals"])
+        self.assertEqual(settings.gain, 3)
+        self.assertEqual(settings.pan, 20)
+        self.assertEqual(tuple(slider.value() for slider in window.eq_sliders), settings.graphic_eq)
+        self.assertEqual(project.tracks[1].settings, TrackSettings())
+
+        window.eq_values[4].setValue(5)
+        self.assertEqual(combo.currentIndex(), -1)
+        curve = project.tracks[0].settings.graphic_eq
+        with patch("modules.audio_post_processing_gui.QInputDialog.getText", return_value=("My vocal", True)):
+            window.eq_save_preset.click()
+        self.assertEqual(library.custom_presets(), {"My vocal": curve})
+        self.assertEqual(combo.currentData(), "My vocal")
+        self.assertTrue(window.eq_delete_preset.isEnabled())
+
+        window.eq_track_combo.setCurrentIndex(1)
+        self.assertEqual(combo.currentData(), "Flat")
+        index = combo.findData("My vocal")
+        combo.setCurrentIndex(index)
+        combo.activated.emit(index)
+        self.assertEqual(project.tracks[1].settings.graphic_eq, curve)
+        window.eq_bypass.setChecked(True)
+        window.eq_values[4].setValue(6)
+        updated = project.tracks[1].settings.graphic_eq
+        with (patch("modules.audio_post_processing_gui.QInputDialog.getText", return_value=("My vocal", True)),
+              patch("modules.audio_post_processing_gui.QMessageBox.question", return_value=QMessageBox.No)):
+            window.eq_save_preset.click()
+        self.assertEqual(library.custom_presets()["My vocal"], curve)
+        with (patch("modules.audio_post_processing_gui.QInputDialog.getText", return_value=("My vocal", True)),
+              patch("modules.audio_post_processing_gui.QMessageBox.question", return_value=QMessageBox.Yes)):
+            window.eq_save_preset.click()
+        self.assertEqual(library.custom_presets()["My vocal"], updated)
+        self.assertTrue(project.tracks[1].settings.graphic_eq_bypass)
+        self.assertEqual(project.tracks[0].settings.graphic_eq, curve)
+        with patch("modules.audio_post_processing_gui.QMessageBox.question", return_value=QMessageBox.Yes):
+            window.eq_delete_preset.click()
+        self.assertEqual(library.custom_presets(), {})
+        self.assertEqual(combo.currentIndex(), -1)
+        self.assertEqual(project.tracks[1].settings.graphic_eq, updated)
+        self.assertTrue(window._save_project())
+        self.assertEqual(AudioProject.load(project.project_file).tracks, project.tracks)
 
     def test_import_after_cut_move_undo_and_stereo_channels(self):
         """New recordings enter the current timeline and move their edited audio independently."""

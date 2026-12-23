@@ -11,20 +11,23 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, QUrl, Signal, Slot
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
-    QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+    QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from modules.audio_eq_presets import BUILTIN_EQ_PRESETS, EQPresetLibrary
 from modules.audio_post_processing import (
-    AUDIO_EXTENSIONS, AudioProject, AudioTrack, TrackSettings, build_waveforms, create_project, export_stems,
-    import_recordings, render_mix,
+    AUDIO_EXTENSIONS, GRAPHIC_EQ_FREQUENCIES, GRAPHIC_EQ_GAIN_LIMIT,
+    AudioProject, AudioTrack, TrackSettings, build_waveforms, create_project, export_stems,
+    import_recordings, prepare_playback, render_mix,
     render_track, separate_project,
 )
-from modules.audio_timeline import PRIMARY_RECORDING, SAMPLE_RATE, TimelineEdit
+from modules.audio_playback import AudioPreviewPlayer
+from modules.audio_spectrum_gui import PlaybackSpectrum
+from modules.audio_timeline import SAMPLE_RATE, TimelineEdit
 from modules.audio_timeline_gui import AudioTimelineWidget
 from modules.music_video import OperationCancelled
 from modules.qt_theme import theme_palette
@@ -75,9 +78,7 @@ class AudioPostProcessingWindow(QMainWindow):
         self.worker = None
         self._on_job_success = None
         self.dirty = False
-        self._pending_position = None
         self._preview_files = tempfile.TemporaryDirectory(prefix="audio-preview-")
-        self._preview_number = 0
         self._waveforms_pending = False
         self._waveforms_loading = False
         self._waveform_range = None
@@ -88,19 +89,19 @@ class AudioPostProcessingWindow(QMainWindow):
         self._ignore_position = False
         self._selection_playback = False
         self._mixer_indices = []
+        self._eq_preset_library = EQPresetLibrary()
+        self._eq_presets = dict(BUILTIN_EQ_PRESETS)
 
         self.setWindowTitle("Audio Post-Processing")
         self.resize(1320, 900)
-        self.audio_output = QAudioOutput(self)
-        self.player = QMediaPlayer(self)
-        self.player.setAudioOutput(self.audio_output)
-        self.audio_output.setVolume(0.8)
-        self.player.durationChanged.connect(self._duration_changed)
+        self.player = AudioPreviewPlayer(self)
         self.player.positionChanged.connect(self._position_changed)
-        self.player.mediaStatusChanged.connect(self._media_status)
         self.player.errorOccurred.connect(self._playback_error)
 
         self._build_ui()
+        self._reload_eq_presets()
+        self.player.samplesReady.connect(self.spectrum.append_samples)
+        self.player.playingChanged.connect(self._playback_state_changed)
         self._refresh_controls()
 
     def _build_ui(self):
@@ -233,6 +234,7 @@ class AudioPostProcessingWindow(QMainWindow):
         effects_layout.addRow(QLabel("Select a track to shape its sound.\nEdits are applied when previewing or exporting."))
         workspace.addWidget(self.effects, 2)
         self.tabs.addTab(mixer_page, "Mixer")
+        self._build_graphic_eq()
         layout.addWidget(self.tabs, 1)
         for keys, callback in (("Ctrl+Z", self._undo_timeline),
                                ("Ctrl+Shift+Z", self._redo_timeline),
@@ -260,7 +262,7 @@ class AudioPostProcessingWindow(QMainWindow):
         volume.setRange(0, 100)
         volume.setValue(80)
         volume.setMaximumWidth(140)
-        volume.valueChanged.connect(lambda value: self.audio_output.setVolume(value / 100))
+        volume.valueChanged.connect(lambda value: self.player.set_volume(value / 100))
         playback_buttons.addWidget(volume)
         transport_layout.addLayout(playback_buttons)
         seek_layout = QHBoxLayout()
@@ -295,6 +297,89 @@ class AudioPostProcessingWindow(QMainWindow):
         export_bar.addWidget(self.export_stems_button)
         export_bar.addWidget(self.export_mix_button)
         layout.addLayout(export_bar)
+
+    def _build_graphic_eq(self):
+        self.eq_page = QWidget()
+        layout = QVBoxLayout(self.eq_page)
+        layout.setContentsMargins(0, 4, 0, 0)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(QLabel("Track"))
+        self.eq_track_combo = QComboBox()
+        self.eq_track_combo.currentIndexChanged.connect(self._eq_track_changed)
+        toolbar.addWidget(self.eq_track_combo, 1)
+        self.eq_bypass = QCheckBox("Bypass graphic EQ")
+        self.eq_bypass.toggled.connect(partial(self._effect_changed, "graphic_eq_bypass"))
+        toolbar.addWidget(self.eq_bypass)
+        self.eq_reset = QPushButton("Reset to flat")
+        self.eq_reset.clicked.connect(self._reset_graphic_eq)
+        toolbar.addWidget(self.eq_reset)
+        layout.addLayout(toolbar)
+
+        preset_bar = QHBoxLayout()
+        preset_bar.addWidget(QLabel("Preset"))
+        self.eq_preset_combo = QComboBox()
+        self.eq_preset_combo.setPlaceholderText("Custom curve")
+        self.eq_preset_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.eq_preset_combo.setMinimumContentsLength(20)
+        self.eq_preset_combo.activated.connect(self._apply_eq_preset)
+        preset_bar.addWidget(self.eq_preset_combo, 1)
+        self.eq_save_preset = QPushButton("Save preset…")
+        self.eq_save_preset.clicked.connect(self._save_eq_preset)
+        preset_bar.addWidget(self.eq_save_preset)
+        self.eq_delete_preset = QPushButton("Delete preset…")
+        self.eq_delete_preset.clicked.connect(self._delete_eq_preset)
+        preset_bar.addWidget(self.eq_delete_preset)
+        layout.addLayout(preset_bar)
+
+        analyzer = QGroupBox("Live playback spectrum")
+        analyzer_layout = QVBoxLayout(analyzer)
+        self.spectrum = PlaybackSpectrum()
+        analyzer_layout.addWidget(self.spectrum)
+        layout.addWidget(analyzer, 1)
+
+        bank = QGroupBox("Band gain (dB)")
+        bank.setMaximumHeight(350)
+        bands = QGridLayout(bank)
+        scale = QVBoxLayout()
+        for gain in range(GRAPHIC_EQ_GAIN_LIMIT, -GRAPHIC_EQ_GAIN_LIMIT - 1, -6):
+            label = QLabel(f"{gain:+d}" if gain else "0")
+            label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            scale.addWidget(label)
+            if gain != -GRAPHIC_EQ_GAIN_LIMIT:
+                scale.addStretch()
+        bands.addLayout(scale, 1, 0)
+        self.eq_sliders = []
+        self.eq_values = []
+        for index, frequency in enumerate(GRAPHIC_EQ_FREQUENCIES):
+            column = index + 1
+            label = f"{frequency:g} Hz" if frequency < 1000 else f"{frequency / 1000:g} kHz"
+            title = QLabel(label)
+            title.setAlignment(Qt.AlignCenter)
+            bands.addWidget(title, 0, column)
+            slider = QSlider(Qt.Vertical)
+            slider.setRange(-GRAPHIC_EQ_GAIN_LIMIT, GRAPHIC_EQ_GAIN_LIMIT)
+            slider.setTickInterval(6)
+            slider.setPageStep(6)
+            slider.setTickPosition(QSlider.TicksRight)
+            slider.setMinimumHeight(160)
+            slider.setAccessibleName(f"{label} gain")
+            slider.setToolTip(f"Boost or cut {label}")
+            bands.addWidget(slider, 1, column, Qt.AlignHCenter)
+            value = _spin(-GRAPHIC_EQ_GAIN_LIMIT, GRAPHIC_EQ_GAIN_LIMIT, " dB", integer=True)
+            value.setAccessibleName(f"{label} gain in dB")
+            value.setAlignment(Qt.AlignCenter)
+            bands.addWidget(value, 2, column, Qt.AlignHCenter)
+            slider.valueChanged.connect(value.setValue)
+            value.valueChanged.connect(slider.setValue)
+            value.valueChanged.connect(partial(self._eq_band_changed, index))
+            self.eq_sliders.append(slider)
+            self.eq_values.append(value)
+            bands.setColumnStretch(column, 1)
+        bands.setRowStretch(1, 1)
+        layout.addWidget(bank, 1)
+        layout.addWidget(QLabel("Graphic EQ changes are applied during track and mix playback."))
+        self.tabs.addTab(self.eq_page, "Graphic Equalizer")
+        self.tabs.currentChanged.connect(self._tab_changed)
 
     def _build_menus(self):
         project_menu = self.menuBar().addMenu("&Project")
@@ -334,6 +419,7 @@ class AudioPostProcessingWindow(QMainWindow):
             widget.setEnabled(ready)
         selected = ready and self.table.currentRow() >= 0
         self.effects.setEnabled(selected)
+        self.eq_page.setEnabled(selected)
         self.preview_track_button.setEnabled(selected)
         self.cancel_button.setEnabled(not idle)
         self.progress.setVisible(not idle)
@@ -441,12 +527,14 @@ class AudioPostProcessingWindow(QMainWindow):
         names = {track.name for track in self.project.mixer_tracks}
         self._mixer_indices = [index for index, track in enumerate(self.project.tracks)
                                if track.name in names]
-        with QSignalBlocker(self.table):
+        with QSignalBlocker(self.table), QSignalBlocker(self.eq_track_combo):
             self.table.clearContents()
             self.table.setRowCount(len(self._mixer_indices))
+            self.eq_track_combo.clear()
             for row, index in enumerate(self._mixer_indices):
                 track = self.project.tracks[index]
                 self.table.setItem(row, 0, QTableWidgetItem(track.name))
+                self.eq_track_combo.addItem(track.name)
                 for column, key in ((1, "gain"), (2, "pan")):
                     widget = _spin(-60, 24) if key == "gain" else _spin(-100, 100)
                     widget.setValue(getattr(track.settings, key))
@@ -475,8 +563,11 @@ class AudioPostProcessingWindow(QMainWindow):
             return
         track = self.project.tracks[self._mixer_indices[row]]
         self.timeline.select_track(track.name)
-        if self.tabs.currentIndex() == 1:
+        if self.tabs.currentWidget() is not self.timeline:
             self.recording_combo.setCurrentIndex(self.recording_combo.findData(track.recording_id))
+        with QSignalBlocker(self.eq_track_combo):
+            self.eq_track_combo.setCurrentIndex(row)
+        self._display_graphic_eq(track.settings)
         self.effect_track.setText(track.name)
         blockers = [QSignalBlocker(widget) for widget in self.effect_widgets.values()]
         try:
@@ -494,6 +585,127 @@ class AudioPostProcessingWindow(QMainWindow):
                 blocker.unblock()
         self._refresh_controls()
 
+    def _tab_changed(self, index):
+        if self.tabs.widget(index) is self.eq_page:
+            self._reload_eq_presets()
+            self._select_track()
+
+    def _eq_track_changed(self, row):
+        if row >= 0:
+            self.table.setCurrentCell(row, 0)
+
+    def _display_graphic_eq(self, settings):
+        with QSignalBlocker(self.eq_bypass):
+            self.eq_bypass.setChecked(settings.graphic_eq_bypass)
+        for gain, slider, value in zip(settings.graphic_eq, self.eq_sliders, self.eq_values):
+            with QSignalBlocker(slider), QSignalBlocker(value):
+                slider.setValue(gain)
+                value.setValue(gain)
+        self._sync_eq_preset(settings.graphic_eq)
+
+    def _reload_eq_presets(self, preferred=None):
+        preferred = preferred or self.eq_preset_combo.currentData()
+        try:
+            custom = self._eq_preset_library.custom_presets()
+        except OSError as exc:
+            self.status.setText(str(exc))
+            custom = {name: gains for name, gains in self._eq_presets.items() if name not in BUILTIN_EQ_PRESETS}
+        self._eq_presets = {**BUILTIN_EQ_PRESETS, **custom}
+        with QSignalBlocker(self.eq_preset_combo):
+            self.eq_preset_combo.clear()
+            for name in BUILTIN_EQ_PRESETS:
+                self.eq_preset_combo.addItem(name, name)
+            if custom:
+                self.eq_preset_combo.insertSeparator(self.eq_preset_combo.count())
+                for name in custom:
+                    self.eq_preset_combo.addItem(name, name)
+        row = self.table.currentRow()
+        if self.project is not None and 0 <= row < len(self._mixer_indices):
+            settings = self.project.tracks[self._mixer_indices[row]].settings
+            self._sync_eq_preset(settings.graphic_eq, preferred=preferred)
+        else:
+            self.eq_preset_combo.setCurrentIndex(-1)
+            self.eq_delete_preset.setEnabled(False)
+
+    def _sync_eq_preset(self, gains, *, preferred=None):
+        name = preferred or self.eq_preset_combo.currentData()
+        if self._eq_presets.get(name) != gains:
+            name = next((name for name, curve in self._eq_presets.items() if curve == gains), None)
+        index = self.eq_preset_combo.findData(name) if name is not None else -1
+        with QSignalBlocker(self.eq_preset_combo):
+            self.eq_preset_combo.setCurrentIndex(index)
+        self.eq_delete_preset.setEnabled(name is not None and name not in BUILTIN_EQ_PRESETS)
+
+    def _apply_eq_preset(self, index):
+        name = self.eq_preset_combo.itemData(index)
+        row = self.table.currentRow()
+        if name not in self._eq_presets or row < 0:
+            return
+        settings = self.project.tracks[self._mixer_indices[row]].settings
+        gains = self._eq_presets[name]
+        if settings.graphic_eq != gains:
+            self._track_changed(row, "graphic_eq", gains)
+        self._display_graphic_eq(self.project.tracks[self._mixer_indices[row]].settings)
+
+    def _save_eq_preset(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        current = self.eq_preset_combo.currentData()
+        default_name = current if current and current not in BUILTIN_EQ_PRESETS else ""
+        name, accepted = QInputDialog.getText(self, "Save EQ preset", "Preset name", text=default_name)
+        if not accepted:
+            return
+        name = name.strip()
+        try:
+            custom = self._eq_preset_library.custom_presets()
+            existing = next((item for item in custom if item.casefold() == name.casefold()), None)
+            if existing is not None:
+                answer = QMessageBox.question(self, "Replace EQ preset", f"Replace the preset {existing!r}?",
+                                              QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if answer != QMessageBox.Yes:
+                    return
+            gains = self.project.tracks[self._mixer_indices[row]].settings.graphic_eq
+            name = self._eq_preset_library.save(name, gains, overwrite=existing is not None)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Could not save EQ preset", str(exc))
+            return
+        self._reload_eq_presets(preferred=name)
+        self.status.setText(f"Saved EQ preset {name!r}.")
+
+    def _delete_eq_preset(self):
+        name = self.eq_preset_combo.currentData()
+        if name is None or name in BUILTIN_EQ_PRESETS:
+            return
+        answer = QMessageBox.question(self, "Delete EQ preset", f"Delete the custom preset {name!r}?",
+                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            self._eq_preset_library.delete(name)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Could not delete EQ preset", str(exc))
+            return
+        self._reload_eq_presets()
+        self.status.setText(f"Deleted EQ preset {name!r}.")
+
+    def _eq_band_changed(self, band, gain):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        settings = self.project.tracks[self._mixer_indices[row]].settings
+        gains = list(settings.graphic_eq)
+        gains[band] = gain
+        self._track_changed(row, "graphic_eq", tuple(gains))
+
+    def _reset_graphic_eq(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        flat = TrackSettings().graphic_eq
+        self._track_changed(row, "graphic_eq", flat)
+        self._display_graphic_eq(self.project.tracks[self._mixer_indices[row]].settings)
+
     def _update_cutoff_ranges(self):
         highpass = self.effect_widgets["highpass"]
         lowpass = self.effect_widgets["lowpass"]
@@ -505,6 +717,10 @@ class AudioPostProcessingWindow(QMainWindow):
         track = self.project.tracks[index]
         settings = replace(track.settings, **{key: value})
         self.project.tracks[index] = replace(track, settings=settings)
+        if key in ("graphic_eq", "graphic_eq_bypass"):
+            self.player.update_eq(track.name, settings)
+            if key == "graphic_eq" and row == self.table.currentRow():
+                self._sync_eq_preset(settings.graphic_eq)
         self.timeline.update_track_settings(self.project.tracks[index])
         self._project_changed()
 
@@ -523,6 +739,7 @@ class AudioPostProcessingWindow(QMainWindow):
         settings = TrackSettings(gain=previous.gain, pan=previous.pan,
                                  mute=previous.mute, solo=previous.solo)
         self.project.tracks[index] = replace(track, settings=settings)
+        self.player.update_eq(track.name, settings)
         self._select_track()
         self._project_changed()
 
@@ -774,16 +991,9 @@ class AudioPostProcessingWindow(QMainWindow):
         self._project_changed()
         self._queue_waveforms()
 
-    def _preview_path(self):
-        self._preview_number += 1
-        return Path(self._preview_files.name) / f"preview-{self._preview_number}.wav"
-
     def _preview_original(self):
         position = self._cursor_frame
         record = self.project.recording(self.recording_combo.currentData())
-        if not self.project.timeline.active and record.id == PRIMARY_RECORDING:
-            self._play(record.path, record.lane_name, position)
-            return
         track = AudioTrack(record.lane_name, record.path, recording_id=record.id)
         self._render_preview(record.lane_name, position, track, enhancements=False)
 
@@ -803,9 +1013,10 @@ class AudioPostProcessingWindow(QMainWindow):
         self._render_preview(track.name, self._cursor_frame, track)
 
     def _render_preview(self, label, position, track=None, *, frame_range=None, enhancements=True):
-        path = self._preview_path()
-        self._start_job(f"Rendering {label.lower()}…",
-                        lambda cancel: self._render_target(path, cancel, track, frame_range, enhancements),
+        self._start_job(f"Preparing {label.lower()} for playback…",
+                        lambda cancel: prepare_playback(self.project, self._preview_files.name, cancel,
+                                                        track=track, frame_range=frame_range,
+                                                        enhancements=enhancements),
                         lambda result: self._play(result, label, position, frame_range))
 
     def _render_target(self, path, cancel, track, frame_range, enhancements):
@@ -849,53 +1060,42 @@ class AudioPostProcessingWindow(QMainWindow):
                             lambda cancel: self._render_target(path, cancel, track, frame_range, enhancements),
                             lambda result: self.status.setText(f"Exported {result}"))
 
-    def _play(self, path, label, position=0, frame_range=None):
+    def _play(self, preview, label, position=0, frame_range=None):
         self._clear_playback()
+        try:
+            self.player.load(preview)
+        except Exception as exc:
+            self._playback_error(str(exc))
+            return
         self.playback_label.setText(label)
         self.status.setText(f"Playing {label.lower()}.")
         self._selection_playback = frame_range is not None
-        self._playback_offset = frame_range[0] if frame_range else 0
-        self._pending_position = max(0, round((position - self._playback_offset) * 1000 / SAMPLE_RATE))
-        self._set_cursor(position)
+        self._playback_offset = preview.start
+        if not self._source_frames:
+            self.seek.setMaximum(round(preview.end * 1000 / SAMPLE_RATE))
+        self.player.seek(position - self._playback_offset)
         self._update_loop()
-        self.player.setSource(QUrl.fromLocalFile(str(path)))
         self.player.play()
-        self._prune_previews(path)
-
-    def _prune_previews(self, current):
-        for path in Path(self._preview_files.name).glob("preview-*.wav"):
-            if path != current:
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
 
     def _clear_playback(self):
         self._ignore_position = True
-        self.player.stop()
-        self.player.setSource(QUrl())
+        self.player.clear()
         self._ignore_position = False
+        self.spectrum.reset()
         self._playback_offset = 0
         self._selection_playback = False
-        self._pending_position = None
-        self.player.setLoops(QMediaPlayer.Loops.Once)
 
     def _update_loop(self, *_):
-        loops = QMediaPlayer.Loops.Infinite if self._selection_playback and self.timeline.loop.isChecked() else QMediaPlayer.Loops.Once
-        self.player.setLoops(loops)
+        self.player.set_loop(self._selection_playback and self.timeline.loop.isChecked())
 
-    def _media_status(self, status):
-        if self._pending_position is not None and status in (
-            QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia,
-        ):
-            position = min(self._pending_position, self.player.duration())
-            self._pending_position = None
-            self.player.setPosition(position)
+    def _playback_state_changed(self, playing):
+        if not playing:
+            self.spectrum.reset()
 
     def _toggle_playback(self):
-        if self.player.playbackState() == QMediaPlayer.PlayingState:
+        if self.player.playing:
             self.player.pause()
-        elif not self.player.source().isEmpty():
+        elif self.player.preview is not None:
             self.player.play()
         elif self.project and self.worker is None:
             self._preview_mix()
@@ -906,28 +1106,22 @@ class AudioPostProcessingWindow(QMainWindow):
 
     def _seek_frame(self, frame):
         local_frame = frame - self._playback_offset
-        duration = round(self.player.duration() * SAMPLE_RATE / 1000)
-        if not self.player.source().isEmpty():
-            if 0 <= local_frame <= duration:
-                self.player.setPosition(round(local_frame * 1000 / SAMPLE_RATE))
+        if self.player.preview is not None:
+            if 0 <= local_frame <= self.player.frames:
+                self.player.seek(local_frame)
             else:
                 self._clear_playback()
                 self.playback_label.setText("Ready")
         self._set_cursor(frame)
 
-    def _duration_changed(self, duration):
-        if not self._source_frames and not self._ignore_position:
-            self.seek.setMaximum(duration)
-        self._position_changed(self.player.position())
-
     def _position_changed(self, position):
-        if self._ignore_position or self._pending_position is not None or self.player.source().isEmpty():
+        if self._ignore_position or self.player.preview is None:
             return
-        self._set_cursor(self._playback_offset + round(position * SAMPLE_RATE / 1000))
+        self._set_cursor(self._playback_offset + position)
 
     def _set_cursor(self, frame):
         limit = (self.project.timeline.length(self._source_frames) if self._source_frames
-                 else round(self.player.duration() * SAMPLE_RATE / 1000))
+                 else self._playback_offset + self.player.frames)
         self._cursor_frame = min(limit, max(0, frame))
         self.timeline.set_cursor(self._cursor_frame)
         position = round(self._cursor_frame * 1000 / SAMPLE_RATE)
@@ -940,9 +1134,8 @@ class AudioPostProcessingWindow(QMainWindow):
         minutes, seconds = divmod(max(0, milliseconds) / 1000, 60)
         return f"{int(minutes)}:{seconds:06.3f}"
 
-    def _playback_error(self, error, message):
-        if error != QMediaPlayer.NoError:
-            self.status.setText(f"Playback unavailable: {message}")
+    def _playback_error(self, message):
+        self.status.setText(f"Playback unavailable: {message}")
 
     def _export_mix(self):
         default = self.project.root / "remix.wav"
@@ -969,8 +1162,7 @@ class AudioPostProcessingWindow(QMainWindow):
         elif not self._confirm_leave():
             event.ignore()
         else:
-            self.player.stop()
-            self.player.setSource(QUrl())
+            self.player.clear()
             self._preview_files.cleanup()
             event.accept()
 

@@ -22,7 +22,7 @@ sudo apt install ffmpeg
 python venice-ai-audio-post-processing.py
 ```
 
-The application uses FFmpeg, FFprobe, NumPy, PySide6, PyQtGraph and Demucs. The first
+The application uses FFmpeg, FFprobe, NumPy, PySide6, PyQtGraph, PyAV and Demucs. The first
 extraction may need internet access to download model weights. Afterwards,
 cached models can run locally. No Venice or Suno API keys are required. A CPU
 can perform separation, although a compatible GPU can speed up the process.
@@ -94,7 +94,7 @@ Open **Timeline** to see all recordings and their extracted stems grouped on a
 shared time axis. **Stereo L/R** shows independent left and right waveform
 envelopes, with the left channel above the right. Clear it for a combined view.
 Waveforms display the timeline edits. Gain, EQ and other mixer effects are heard
-in rendered previews. Editing operations apply to both channels.
+in prepared previews. Editing operations apply to both channels.
 
 - Click a waveform to seek. Click its track name to select the track. The
   selected lane's name is highlighted, and its mute and solo controls are linked
@@ -156,18 +156,84 @@ Select a track row to edit its enhancement settings.
 | High-pass cutoff | Attenuate frequencies below the selected Hz. Off bypasses this filter. |
 | Low-pass cutoff | Attenuate frequencies above the selected Hz. 22050 Hz bypasses this filter. |
 | Compression | Enable a fixed 3:1 compressor for louder peaks. |
-| Reset track enhancements | Restore the selected track's enhancement controls to defaults while retaining its mix settings. |
+| Reset track enhancements | Restore the selected track's enhancement controls, including graphic EQ, to defaults while retaining its mix settings. |
 
 Use both cutoff controls to isolate a frequency band. For a recorded vocal,
 try modest noise reduction and presence EQ, then compare against the
 unprocessed recording. Gain and EQ are independent per track.
 
+## Shape a track with the graphic equalizer
+
+Open the **Graphic Equalizer** tab and choose a recording track or extracted
+stem from the **Track** dropdown. This selection is linked to the mixer.
+
+![Ten-band graphic equalizer with live playback spectrum](../images/audio-post-processing/graphic-equalizer.png)
+
+Ten vertical sliders control the frequency bands at 31.5, 63, 125, 250 and
+500 Hz, and 1, 2, 4, 8 and 16 kHz. Move a slider up to boost its band or down
+to cut it, from −18 to +18 dB in 1 dB steps. You can also enter the gain in the
+numeric field below each slider. Zero dB is flat for that band.
+
+Use the **Preset** dropdown to apply a starting curve to the selected track.
+
+| Built-in preset | Starting adjustment |
+| --- | --- |
+| Flat | Set every band to 0 dB. |
+| Vocals | Reduce the low end and add upper-mid presence. |
+| Drums | Emphasize bass drum weight and upper-frequency attack, with a modest low-mid cut. |
+| Bass | Enhance low frequencies and reduce the highest bands. |
+| Guitar | Trim low frequencies and emphasize the midrange. |
+| Piano | Add modest body and upper-mid definition. |
+| Spoken Voice | Reduce low-frequency content and emphasize speech presence. |
+| Full Mix | Add a gentle low- and high-frequency lift. |
+
+Adjust the sliders after choosing a preset to suit the recording. If the resulting
+gains differ from every saved curve, the dropdown shows **Custom curve**.
+
+- Select **Save preset…** and enter a name to save the current ten-band curve.
+  Custom presets are available in the dropdown in all audio projects and persist
+  between application sessions.
+- To update a custom preset, adjust the curve, select **Save preset…**, enter its
+  existing name and confirm the replacement. Names are case-insensitive and
+  built-in preset names are reserved.
+- Choose a custom preset and select **Delete preset…** to remove it from the
+  library. Any track already using its curve retains those gain values.
+
+Presets contain the ten band gains. Applying one retains the track's bypass
+setting and the other mixer effects. The applied gains update live playback
+and are saved directly in the project.
+
+- **Bypass graphic EQ** temporarily skips all ten bands while retaining their
+  gain settings for that track.
+- **Reset to flat** sets the selected track's ten bands to 0 dB.
+- The three-band EQ, cutoffs, noise reduction and compression in **Mixer**
+  work alongside the graphic EQ. **Reset track enhancements** resets all of
+  these effects as well as the graphic EQ and its bypass setting.
+- Select **Preview selected track** or **Render & play mix** and move the sliders
+  while listening. Graphic EQ gain and bypass changes affect the active preview
+  as the short audio buffer plays through, without restarting playback. In a mix,
+  the change applies to the selected audible track. Mix, selection and processed
+  stem exports include the current EQ settings.
+
+The **Live playback spectrum** displays the combined stereo audio being sent to
+playback, across 20 Hz to 20 kHz on a logarithmic frequency axis. The vertical
+axis shows spectral levels in dBFS before playback volume. A quieter signal
+appears lower on the chart. When you increase or decrease a band's gain, listen
+for the change and watch the corresponding frequencies. **Bypass graphic EQ** is
+useful for comparing the processed and bypassed sound. Pausing, stopping or
+seeking clears the old spectrum. **Play recording source** displays the source
+reference's spectrum without applying graphic EQ.
+
+Each track's curve and bypass setting are saved with the project. Existing
+projects open with flat graphic EQ bands.
+
 ## Audition and export
 
 - **Play recording source** auditions the selected recording's reference at the
   current playhead, including relevant timeline edits and positioning.
-- **Render & play mix** renders and plays the current mixer settings. Use it
-  again after changing controls. Source and mix playback use the previous
+- **Render & play mix** prepares and plays the current mixer settings. Prepare
+  another preview after changing other mixer effects, gain, balance, mute or solo.
+  Source and mix playback use the previous
   playback position when switching.
 - **Preview selected track** renders the selected timeline or mixer track's effects, including
   its gain and balance. It is previewed separately from the rest of the mix.
@@ -180,9 +246,13 @@ unprocessed recording. Gain and EQ are independent per track.
   in the chosen destination, containing each track with its own effects, gain,
   and balance. Mute, solo, and master gain do not affect individual exports.
 
-The app renders stereo 44.1 kHz, 24-bit PCM WAV. If the calculated sample peak
+The app exports stereo 44.1 kHz, 24-bit PCM WAV. If the calculated sample peak
 would exceed 95% of full scale, the final render is attenuated uniformly to
 avoid sample clipping. Each individual stem export is peak-protected separately.
+Live preview uses short-block peak protection so that EQ can change while
+playing. Live EQ and compression operate on the prepared timeline audio, while
+export processes the source filters before timeline edits. This can result in
+level or filter-transient differences around edits and loud peaks.
 
 ## Save and reopen
 
@@ -239,8 +309,9 @@ exports. Store project recordings and generated media outside the repository.
   `python -m demucs --help` works. The first use requires model weights; check
   the network connection or retry after installing the shared dependencies.
 - **No audible tracks:** Unmute a track or change the solo selections.
-- **Output sounds unchanged:** Render the mix again after editing it. The
-  previous preview remains available until a new one is rendered.
+- **Output sounds unchanged:** Check whether graphic EQ is bypassed and whether the
+  selected track is audible in the preview. Prepare a new mix after changing
+  the other mixer controls.
 - **Playback unavailable:** Check that a working system audio output device is
   configured. Mix and stem export can still process WAV files locally.
 

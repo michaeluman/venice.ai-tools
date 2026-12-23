@@ -1543,11 +1543,19 @@ the peak before conversion to a 24-bit WAV.
   four-stem `htdemucs` model estimates vocals, drums, bass and other; the six-stem
   `htdemucs_6s` model also estimates guitar and piano.
 - `SAMPLE_RATE` is 44100 Hz and `MAX_PEAK` is 0.95 of full scale.
+- `GRAPHIC_EQ_FREQUENCIES` defines the ten graphic EQ band centers in Hz
+  (31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000 and 16000).
+  `GRAPHIC_EQ_GAIN_LIMIT` is 18 dB in either direction.
 - `TrackSettings(gain=0, pan=0, mute=False, solo=False, noise_reduction=0,
-  low_eq=0, mid_eq=0, high_eq=0, highpass=0, lowpass=22050, compression=False)`
+  low_eq=0, mid_eq=0, high_eq=0, highpass=0, lowpass=22050, compression=False,
+  graphic_eq=(0,)*10, graphic_eq_bypass=False)`
   is an immutable, validated set of effects. Gain is −60 to +24 dB, pan is −100
   (left) to +100 (right), noise reduction is 0–30 dB, and EQ gains are −18 to
   +18 dB. Cutoffs are in Hz. High-pass 0 and low-pass 22050 bypass those filters.
+  `graphic_eq` contains ten integer gains in `GRAPHIC_EQ_FREQUENCIES` order.
+  JSON arrays are converted to tuples. Set `graphic_eq_bypass=True` to bypass
+  the ten peaking filters while retaining the gains. Absent graphic EQ fields
+  in older project files default to flat bands with bypass disabled.
 - `AudioTrack(name, path, settings=TrackSettings(), recording_id="original")` describes an immutable
   source track, with a `Path` pointing to the WAV and a recording association. Use
   `dataclasses.replace(track, settings=...)` to update controls.
@@ -1568,6 +1576,31 @@ the peak before conversion to a 24-bit WAV.
   associations, mixer settings and timeline history. `AudioProject.load(project_file)`
   accepts versions 1, 2 and 3, deriving the primary recording for old projects.
   Referenced audio files must exist within the project directory.
+
+### Graphic EQ presets
+
+[modules/audio_eq_presets.py](../modules/audio_eq_presets.py) defines
+`BUILTIN_EQ_PRESETS`, a mapping from preset names to ten integer gains in
+`GRAPHIC_EQ_FREQUENCIES` order. The names are Flat, Vocals, Drums, Bass,
+Guitar, Piano, Spoken Voice and Full Mix.
+
+`EQPresetLibrary(settings=None)` uses the Qt user settings namespace
+`VeniceAI/AudioPostProcessing` by default. An optional `QSettings` instance
+can provide an alternate preference store, for example in tests. Custom
+preset names are trimmed, case-insensitive and stored under individual
+`graphic_eq_presets/` keys, separate from project JSON.
+
+| Method | Behavior |
+| --- | --- |
+| `custom_presets()` | Returns a sorted mapping of custom names to validated immutable ten-band gain tuples. |
+| `save(name, gains, *, overwrite=False)` | Saves a named custom curve and returns its normalized display name. Raises `ValueError` for empty names, invalid gains, built-in names or unconfirmed replacement. |
+| `delete(name)` | Removes an existing custom preset. Raises `ValueError` for built-ins or missing custom names. |
+
+Preference access failures raise `OSError`. Applying a preset amounts to
+replacing `TrackSettings.graphic_eq` with its gain tuple. Projects persist the
+actual gain values and can be reopened without access to the original custom
+preset library. The Qt equalizer dropdown selects a matching curve when tracks
+change and sends preset updates through the live EQ change handler.
 
 ### Non-destructive timeline
 
@@ -1618,7 +1651,10 @@ range, sampling the PCM at fine zoom levels. Choose channel 0 (left), 1
 | `import_recordings(project, sources, position, cancel_event=None)` | Copies and imports a batch of audio files at an absolute 44.1 kHz timeline frame, saves atomically, and returns an updated project. Each import has a separate history operation. |
 | `separate_project(project, model, cancel_event=None, *, recording_id="original")` | Invokes local Demucs for the selected recording only, replaces its mixer lanes with the new stem set and returns a saved project. Other recording groups, history and matching mixer settings are retained. |
 | `active_tracks(tracks)` | Returns the tracks included in a mix. Solo restricts the mix to soloed tracks; mute takes precedence. |
-| `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, EQ, compression, gain and balance. |
+| `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, three-band EQ, nonzero graphic EQ peaking filters (unless bypassed), compression, gain and balance. |
+| `graphic_eq_filters(settings, *, include_flat=False)` | Returns FFmpeg peaking filter argument strings. Include flat bands when constructing a live graph so every band can be adjusted. |
+| `after_graphic_eq_filters(settings)` | Returns FFmpeg filter expressions for compression, gain and stereo balance. |
+| `prepare_playback(project, parent, cancel_event=None, *, track=None, frame_range=None, enhancements=True)` | Creates a temporary `PlaybackAudio` containing disk-backed, stereo float PCM lanes. Preparatory filters and timeline edits are applied before the live graph. Pass a track for individual preview, or omit it for the audible mix. A frame range restricts the preview; false enhancements prepare a source reference. |
 | `render_mix(project, output, cancel_event=None, *, frame_range=None)` | Renders audible edited tracks and master gain to a peak-protected stereo 24-bit WAV at 44.1 kHz. An optional frame range limits the output to a selection. Returns the output `Path`. Requires at least one audible track. |
 | `render_track(track, output, cancel_event=None, *, project=None, frame_range=None, enhancements=True)` | Renders the individual track irrespective of mute or solo. Pass the project to include its timeline, and optionally a frame range to export a selection. Set enhancements to False for the source reference. Returns the output `Path`. |
 | `export_stems(project, parent, cancel_event=None)` | Creates a uniquely named folder under an existing parent and exports every track separately; returns the folder `Path`. |
@@ -1630,6 +1666,44 @@ the resulting WAV only after successful completion. Peak protection attenuates
 the complete render only if its sample peak exceeds 0.95. Cancel events raise
 `music_video.OperationCancelled`; failed extractions and stem exports remove
 their partial directories. Demucs first use may access its model repository.
+
+### Live preview and spectrum
+
+`PlaybackTrack(name, path, frames, settings)` describes prepared float PCM and
+its effect settings. `PlaybackAudio(directory, tracks, start, end,
+master_gain, enhancements)` contains the scratch directory, prepared lanes,
+playable frame interval and master gain. Its `frames` property returns the
+interval length. The caller owns the scratch directory until handing it to the
+player.
+
+[modules/audio_playback.py](../modules/audio_playback.py) uses PyAV 16 or later
+to construct continuous FFmpeg filter graphs. `PlaybackMixer(preview)` mixes
+the prepared lanes in float stereo. `read(start, count, *, loop=False)` reads and processes
+`count` frames starting at the absolute PCM frame `start`, wrapping at the preview
+interval when looping. `update_eq(name, settings)`
+changes a lane's peaking gains through FFmpeg runtime commands. `reset()` clears
+filter history at seeks or preview restarts while retaining the current gains.
+Live output uses block peak protection followed by a gradual gain recovery;
+exports retain full-render peak protection and source-side filter ordering.
+
+`AudioPreviewPlayer(parent=None)` owns playback and scratch files. It uses a
+small Qt `QAudioSink` buffer to apply the current EQ to successive blocks as they
+are queued. Call `load(preview)` to transfer ownership of a `PlaybackAudio`, then
+`play()`, `pause()`, `stop()`, `seek(position)` or `set_loop(loop)` for transport.
+`position` and `frames` are relative to the playable interval and measured in
+44.1 kHz frames. `playing` indicates active playback. `set_volume(volume)` adjusts
+the output device from 0 to 1 and `update_eq(name, settings)` forwards band changes.
+`clear()` releases the prepared preview and removes its scratch directory.
+`positionChanged(int)`, `playingChanged(bool)`, `samplesReady(object)` and
+`errorOccurred(str)` report playback progress, state, stereo PCM and failures.
+
+[modules/audio_spectrum_gui.py](../modules/audio_spectrum_gui.py) provides
+`spectrum_db(samples, sample_rate=SAMPLE_RATE)`, which accepts a stereo frame
+array and returns FFT frequency and combined stereo amplitude arrays in Hz and
+dBFS. `PlaybackSpectrum(parent=None)` displays an 8192-frame Hann-windowed FFT
+at up to 20 updates per second with a logarithmic frequency axis. Connect
+`samplesReady` to `append_samples(samples)` and call `reset()` at transport
+discontinuities to clear old samples.
 
 ### Example — remix an existing WAV
 
@@ -1645,7 +1719,8 @@ project = create_project("demo.wav", Path("."))
 project = separate_project(project, "htdemucs")
 vocals = project.tracks[0]
 project.tracks[0] = replace(vocals, settings=TrackSettings(
-    gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True
+    gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True,
+    graphic_eq=(-3, -2, 0, 0, 0, 1, 2, 1, 0, 0),
 ))
 project.master_gain = -2
 project.timeline = project.timeline.append(
@@ -1667,7 +1742,10 @@ defines `AudioWorker(operation, parent=None)`, a QThread whose operation
 receives a cancel event. `succeeded(object)` returns the operation result and
 `failed(str)` reports errors; `cancel()` sets the event. The
 `AudioPostProcessingWindow()` coordinates recording imports and placement, per-recording
-stem extraction, waveform workers, mixer controls, timeline edits and QMediaPlayer.
+stem extraction, waveform workers, mixer controls, the graphic equalizer tab,
+timeline edits and `AudioPreviewPlayer`. Graphic EQ controls select the same
+mixer track, update its immutable `TrackSettings` through the normal mixer
+change handler and pass new band gains to the playing preview.
 The Project menu actions share the window's existing new, open and save handlers
 and their enabled states. Quit uses the window's normal close event. The Help
 menu opens the About dialog with the author credit.
