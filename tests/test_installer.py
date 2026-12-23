@@ -115,3 +115,16 @@ class InstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Choose an empty directory", result.stderr)
         self.assertEqual(list(self.dest.iterdir()), [project])
+
+    def test_additional_editors_are_installed_when_available(self):
+        """Register the NLVE and production manager when their scripts are present."""
+        for command in ("venice-ai-nlve", "venice-ai-production"):
+            shutil.copyfile(self.source / "venice-ai-video.py", self.source / f"{command}.py")
+        self._run_installer("--destination", str(self.dest))
+        current = self.dest / "current"
+        for command in ("venice-ai-nlve", "venice-ai-production"):
+            self.assertTrue((current / "app" / f"{command}.py").is_file())
+            self.assertTrue(os.access(current / "bin" / command, os.X_OK))
+            filename = f"io.github.muman613.{command}.desktop"
+            self.assertTrue((self.data / "applications" / filename).is_file())
+            self.assertTrue(os.access(self.desktop / filename, os.X_OK))

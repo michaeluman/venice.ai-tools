@@ -27,6 +27,13 @@ APPLICATIONS = {
     "venice-ai-audio-post-processing": ("Venice AI Audio Post-Processing", "AudioVideo;Audio;"),
     "suno-ai-music-project": ("Suno AI Music Project", "AudioVideo;Audio;"),
 }
+# Include the additional editors when their entry points are in the source tree.
+for command, metadata in (
+    ("venice-ai-nlve", ("Venice AI Non-linear Video Editor", "AudioVideo;Video;")),
+    ("venice-ai-production", ("Venice AI Production Project", "AudioVideo;Video;")),
+):
+    if (SOURCE / f"{command}.py").is_file():
+        APPLICATIONS[command] = metadata
 COMMANDS = (*APPLICATIONS, "suno-library", "list-models")
 MARKER = ".venice-ai-tools-install"
 
