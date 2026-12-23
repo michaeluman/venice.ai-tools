@@ -99,7 +99,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Story Writer | [venice-ai-story-writer.py](../venice-ai-story-writer.py) | `tts` for narration. Venice chat and prompt management are implemented in the script. |
 | Image Generator | [venice-ai-image.py](../venice-ai-image.py) | `venice_pricing`, `tts` (credentials), `video_project` (character library). |
 | Image Editor | [venice-ai-image-edit.py](../venice-ai-image-edit.py) | `image_edit`, `image_edit_gui`. The executable dispatches to the CLI when arguments are supplied. |
-| Image to Text | [venice-ai-image-to-text.py](../venice-ai-image-to-text.py) | `image_to_text`, `image_to_text_gui`, `image_to_text_project`, `image_edit` for image decoding. Arguments select CLI mode. |
+| Image to Text | [venice-ai-image-to-text.py](../venice-ai-image-to-text.py) | `image_to_text`, `image_to_text_gui`, `image_to_text_project`, `image_catalog`, `image_catalog_gui`, `image_edit` for image decoding. Arguments select CLI mode. |
 | Character Editor | [venice-ai-character-editor.py](../venice-ai-character-editor.py) | `character_editor`, `character_editor_gui`, `video_project`, `slideshow_project`, `image_edit`, `image_edit_gui`, `qt_theme`. |
 | Video Generator | [venice-ai-video.py](../venice-ai-video.py) | `music_video` for cancellation and subprocess execution. The script contains the video-model, quote, generation and stitching worker used by the Project Builder. |
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
@@ -119,6 +119,8 @@ The diagram shows the principal module relationships.
 flowchart TD
     Editor["Image Editor GUI / CLI"] --> Edit["image_edit"]
     ImageText["Image to Text GUI / CLI"] --> Vision["image_to_text"]
+    ImageText --> Catalog["image_catalog"]
+    Catalog --> Vision
     Vision --> Edit
     Character["Character Editor"] --> Edit
     Character --> Slide
@@ -2043,8 +2045,8 @@ in the same settings, using the hexadecimal encoding of the case-folded
 UTF-8 name as its key. Each value is a map containing the display `name` and
 the full multiline `text`. Prompt names are unique regardless of case.
 The description display font is stored under `appearance/description_font`
-as a `QFont.toString()` value. The GUI restores it to the main and history
-description widgets and updates both through Settings → Description Font.
+as a `QFont.toString()` value. The GUI restores it to the main, history, and
+directory catalog description widgets and updates them through Settings → Description Font.
 
 The optional [modules.image_to_text_project](../modules/image_to_text_project.py)
 project API uses a version 1 `project.venice-image-to-text-project.json` manifest
@@ -2087,6 +2089,35 @@ Opening a project restores its saved instructions, model ID and token limit.
 Model refresh replaces the temporary saved-model
 entry with current catalog pricing and falls back to the default model if the
 saved model is unavailable.
+
+The [modules.image_catalog](../modules/image_catalog.py) module manages folder
+cataloging independently of project manifests. `CatalogSuggestion` is an
+immutable dataclass containing `source` (`Path`), `filename` and `description`
+(strings), `sha256` (the digest of the submitted image), and `model` (model ID).
+Constants `CATALOG_PROMPT` and `DATABASE_NAME` define the structured vision
+instruction and the default SQLite filename, respectively.
+
+| Directory catalog API | Behavior |
+| --- | --- |
+| `scan_directory(directory)` | Return a sorted tuple of absolute image paths directly inside the directory. Accept PNG, JPEG, and WebP paths; skip symlinks and subdirectories; reject directories inside Image to Text projects. |
+| `suggest_image(source, *, model=DEFAULT_MODEL, api_key=None, max_tokens=DEFAULT_MAX_TOKENS)` | Load one supported image and send `CATALOG_PROMPT` through `describe_image`. Parse the JSON filename and description, sanitize the proposed name, preserve its extension, and return a `CatalogSuggestion`. Reject incomplete or invalid responses with `ImageToTextError`. |
+| `unique_suggestion(suggestion, occupied)` | Return a new `CatalogSuggestion` with a numbered filename suffix if its proposed name conflicts with the iterable of occupied filenames. |
+| `apply_catalog(directory, suggestions)` | Validate approved suggestions, check the submitted image digests and filename collisions, rename files exclusively, and commit the SQLite records. Return the database `Path`. Roll back changes on errors. |
+
+The catalog database is `image-descriptions.sqlite3` with the table
+`image_descriptions(image_path TEXT PRIMARY KEY, original_name TEXT,
+description TEXT, model TEXT, sha256 TEXT, updated_at TEXT)`. `image_path` is
+the current filename relative to the database directory. Applying a new
+suggestion to a cataloged file replaces its old path and description record.
+SQLite writers use an immediate transaction. Exclusive renames use Linux
+`renameat2` with `RENAME_NOREPLACE`, Windows `os.rename`, or exclusive hard-link
+creation followed by removal of the old filename where needed.
+The `ImageCatalogWidget` in `modules.image_catalog_gui` runs vision requests
+sequentially in a Qt worker and shares the main window's current model, key,
+and token limit. The review panel displays the submitted image's SHA-256 digest
+as a read-only, copyable fingerprint that persists across edits and renames.
+It remembers its scan directory in `paths/catalog` and holds
+unapplied review rows in memory.
 
 | API | Behavior |
 | --- | --- |

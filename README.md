@@ -31,7 +31,7 @@ Third-party materials retain their respective licenses and rights.
 | Story Writer | `venice-ai-story-writer` | Write and revise long-form Markdown with Venice chat models. |
 | Image Generator | `venice-ai-image` | Generate image variants with model-aware dimensions, styles, and parameters. |
 | Image Editor | `venice-ai-image-edit` | Compare an original image with successive prompt-driven edits and export revisions. |
-| Image to Text | `venice-ai-image-to-text` | Describe images with Venice vision models, archive originals and organize generated stories in projects. |
+| Image to Text | `venice-ai-image-to-text` | Describe images with Venice vision models, organize stories in projects, and review batch filenames and descriptions for a SQLite image catalog. |
 | Character Editor | `venice-ai-character-editor` | Manage global and project-local characters, generate matching front, side and back views from text or reference images, and refine each image. |
 | Video Generator | `venice-ai-video` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
@@ -298,6 +298,12 @@ use **Save Project As…** to create an independently named copy. The desktop ap
 your last model, token limit, image source and text export directories across restarts, and
 preselects the loaded image when you reopen the file picker.
 Choose the description display font and size from **Settings → Description Font…**.
+
+Use **Directory Catalog** or **File → Scan Directory…** to queue images in a
+folder and generate a proposed filename and description for each. Preview the
+images and edit the suggestions, then choose **Approve & Apply…** to rename the
+included images in place and store their descriptions, SHA-256 fingerprints, and relative image paths
+in `image-descriptions.sqlite3` in the scanned directory.
 
 ```bash
 venice-ai-image-to-text

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from modules.image_edit import IMAGE_FORMATS
 from modules.image_edit_gui import IMAGE_FILTER, ImagePreview, RequestWorker
+from modules.image_catalog_gui import ImageCatalogWidget
 from modules.image_to_text import (
     DEFAULT_MAX_TOKENS, DEFAULT_MODEL, DEFAULT_MODEL_NAME, DEFAULT_PROMPT, VisionModel,
     describe_image, estimate_cost, fetch_vision_models, format_estimate, load_image,
@@ -46,6 +47,7 @@ class ImageToTextWindow(QMainWindow):
         self.close_project_action = file_menu.addAction("Close Project", self._close_project)
         file_menu.addSeparator()
         self.open_action = file_menu.addAction("Open Image…", self._choose_image, "Ctrl+O")
+        self.scan_directory_action = file_menu.addAction("Scan Directory…", self._scan_directory)
         self.save_action = file_menu.addAction("Save Text…", self._save_text, "Ctrl+S")
         self.save_prompt_action = file_menu.addAction("Save Prompt…", self._save_prompt)
         add_quit_action(self, file_menu)
@@ -160,20 +162,24 @@ class ImageToTextWindow(QMainWindow):
         project_row.addWidget(self.new_project_button)
         project_row.addWidget(self.open_project_button)
         layout.addLayout(project_row)
-        self.tabs = QTabWidget()
-        layout.addWidget(self.tabs, 1)
-        describe_tab = QWidget()
-        describe_layout = QVBoxLayout(describe_tab)
-        self.tabs.addTab(describe_tab, "Describe")
-        form = QFormLayout()
+        self.generation_controls = QWidget()
+        form = QFormLayout(self.generation_controls)
+        form.setContentsMargins(0, 0, 0, 0)
         form.addRow("Venice API key", self.key_edit)
         model_row = QHBoxLayout()
         model_row.addWidget(self.model_combo, 1)
         model_row.addWidget(self.refresh_button)
         form.addRow("Vision model", model_row)
         form.addRow("Max tokens", self.max_tokens)
-        form.addRow("Cost", self.cost_label)
-        describe_layout.addLayout(form)
+        layout.addWidget(self.generation_controls)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        describe_tab = QWidget()
+        describe_layout = QVBoxLayout(describe_tab)
+        self.tabs.addTab(describe_tab, "Describe")
+        cost_row = QFormLayout()
+        cost_row.addRow("Cost", self.cost_label)
+        describe_layout.addLayout(cost_row)
 
         panels = QSplitter()
         source = QWidget()
@@ -210,8 +216,32 @@ class ImageToTextWindow(QMainWindow):
         describe_layout.addWidget(panels, 1)
         self._build_history_tab()
         self.tabs.setTabEnabled(1, False)
-        self.tabs.currentChanged.connect(self._update_controls)
+        self.catalog = ImageCatalogWidget(self.settings, self._catalog_generation_settings, self)
+        self.catalog.busy_changed.connect(self._update_controls)
+        self.catalog.applied.connect(self._catalog_applied)
+        self.tabs.addTab(self.catalog, "Directory Catalog")
+        self.tabs.currentChanged.connect(self._tab_changed)
         layout.addWidget(self.status)
+
+    def _tab_changed(self, index):
+        self.generation_controls.setVisible(index != 1)
+        self._update_controls()
+
+    def _scan_directory(self):
+        self.tabs.setCurrentWidget(self.catalog)
+        self.catalog.choose_directory()
+
+    def _catalog_generation_settings(self):
+        return {"model": self.model_combo.currentData().model_id,
+                "api_key": self.key_edit.text().strip(), "max_tokens": self.max_tokens.value()}
+
+    def _catalog_applied(self, renames):
+        if self.image_path in renames:
+            self.image_path = renames[self.image_path]
+            self.image_label.setText(f"{self.image_path.name} ({self.image.width:,} × {self.image.height:,})")
+            self.image_label.setToolTip(str(self.image_path))
+        if self._source_picker_path in renames:
+            self._source_picker_path = renames[self._source_picker_path]
 
     def _build_history_tab(self):
         tab = QWidget()
@@ -615,7 +645,7 @@ class ImageToTextWindow(QMainWindow):
                 QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
             return super().eventFilter(watched, event)
         event.ignore()
-        if self.project is None or self.worker is not None or not event.possibleActions() & Qt.DropAction.CopyAction:
+        if self.project is None or self.worker is not None or self.catalog.busy or not event.possibleActions() & Qt.DropAction.CopyAction:
             return True
         urls = event.mimeData().urls()
         if len(urls) != 1 or not urls[0].isLocalFile():
@@ -638,7 +668,7 @@ class ImageToTextWindow(QMainWindow):
 
     def _refresh_models(self):
         key = self.key_edit.text().strip()
-        if key and self.worker is None:
+        if key and self.worker is None and not self.catalog.busy:
             self._start_request("Loading vision models and pricing…",
                                 partial(fetch_vision_models, api_key=key), self._set_models)
 
@@ -696,8 +726,9 @@ class ImageToTextWindow(QMainWindow):
         self._update_controls()
 
     def _update_controls(self):
-        idle = self.worker is None
+        idle = self.worker is None and not self.catalog.busy
         has_key = bool(self.key_edit.text().strip())
+        self.catalog.set_available(self.worker is None, has_key)
         drop_enabled = idle and self.project is not None
         if self.preview.acceptDrops() != drop_enabled:
             self.preview.setAcceptDrops(drop_enabled)
@@ -712,7 +743,7 @@ class ImageToTextWindow(QMainWindow):
             self.preview.setText(placeholder)
         self.drop_hint.setVisible(self.project is not None and self.image is not None)
         self.drop_hint.setEnabled(drop_enabled)
-        for control in (self.key_edit, self.model_combo, self.open_button, self.open_action,
+        for control in (self.key_edit, self.model_combo, self.open_button, self.open_action, self.scan_directory_action,
                         self.prompt, self.prompt_combo, self.max_tokens, self.new_project_action,
                         self.open_project_action, self.new_project_button, self.open_project_button):
             control.setEnabled(idle)
@@ -732,7 +763,8 @@ class ImageToTextWindow(QMainWindow):
         self.history_open_button.setEnabled(idle and self._selected_history_image() is not None)
         self.history_copy_button.setEnabled(has_history_text)
         self.history_save_button.setEnabled(idle and has_history_text)
-        self.save_action.setEnabled(idle and (has_history_text if self.tabs.currentIndex() == 1 else has_text))
+        self.save_action.setEnabled(idle and (has_history_text if self.tabs.currentIndex() == 1 else
+                                             has_text if self.tabs.currentIndex() == 0 else False))
 
     def _describe(self):
         if not self._confirm_pending():
@@ -823,6 +855,7 @@ class ImageToTextWindow(QMainWindow):
     def _apply_description_font(self, font):
         self.response.setFont(font)
         self.history_response.setFont(font)
+        self.catalog.description_edit.setFont(font)
 
     def _choose_description_font(self):
         accepted, font = QFontDialog.getFont(self.response.font(), self, "Description Font")
@@ -868,11 +901,14 @@ class ImageToTextWindow(QMainWindow):
 
     def closeEvent(self, event):
         """Keep the window alive until a background request has finished."""
-        if self.worker is not None:
+        if self.worker is not None or self.catalog.busy:
             self.status.setText("Wait for the current operation to finish before closing.")
             event.ignore()
             return
         if not self._confirm_pending():
+            event.ignore()
+            return
+        if not self.catalog.confirm_discard():
             event.ignore()
             return
         super().closeEvent(event)

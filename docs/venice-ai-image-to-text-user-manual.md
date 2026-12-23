@@ -13,7 +13,7 @@ checkout, activate the shared Python environment and run
 
 Use **File → New Project…**, **Open Project…**, **Save Project**,
 **Save Project As…**, **Close Project**,
-**Open Image…**, **Save Text…**, **Save Prompt…**, or **Quit**. Use
+**Open Image…**, **Scan Directory…**, **Save Text…**, **Save Prompt…**, or **Quit**. Use
 **Help → About Venice AI Image to Text…** for the application information.
 Use **Settings → Description Font…** to adjust the description display.
 
@@ -117,7 +117,7 @@ or choose another prompt.
 ### Description font
 
 Choose **Settings → Description Font…**, select a font family and point size,
-and click **OK**. The description text in both **Describe** and **Project History**
+and click **OK**. The description text in **Describe**, **Project History**, and **Directory Catalog**
 uses the selected font immediately. The preference is remembered across restarts.
 
 ![Description Font dialog with font family and size controls](../images/image-to-text-description-font.png)
@@ -147,6 +147,58 @@ and the full completion token limit. Image token counts depend on the model,
 so actual charges can differ. The app shows the amount Venice reports after
 the request when it is available. If pricing is missing, **Cost** reports that
 the estimate is unavailable. Requests can still run with the selected model.
+
+## Catalog a directory of images
+
+1. Select **Directory Catalog** or **File → Scan Directory…**. Click
+   **Scan Directory…** and choose the folder containing the images to organize.
+   The app queues PNG, JPEG, and WebP files directly inside the folder, including
+   uppercase extensions. Subdirectories and symbolic links are skipped. Choose
+   a folder outside Image to Text projects to protect their archived image links.
+2. Select a **Vision model** and **Max tokens** above the tabs. Check the images
+   to include and click **Generate Suggestions**. The app sends a separate
+   Venice request for each included unfinished image. The queue displays the
+   original filename, generated filename, description, and request status.
+   **Stop After Current** pauses the queue after the current request has finished.
+3. Select each row to see the image and read the full description. Edit
+   **Suggested filename** and **Description** as needed. The original file
+   extension is preserved. The read-only **SHA-256 fingerprint** identifies
+   the exact bytes sent to Venice and can be copied for verification.
+   Generated names that collide with existing names or
+   other suggestions receive a numbered suffix. Failed images display their
+   error when selected. Use **Generate Suggestions** to retry unfinished
+   included images, or uncheck images you wish to skip.
+
+   ![Directory Catalog showing image previews, the review queue, and editable suggestions](../images/image-to-text-directory-catalog.png)
+
+4. When every included image has a suggestion, click **Approve & Apply…** and
+   confirm the dialog. The app renames the approved files in the selected
+   directory and saves their descriptions to `image-descriptions.sqlite3`.
+   Files keep their original bytes, and existing filenames are protected from
+   replacement. If a proposed name conflicts or a source has changed since
+   generation, the app reports the error before applying the batch. The queue
+   marks successfully applied images **Saved**.
+
+Scanning and previewing suggestions leave the files in place. The directory
+chooser remembers its last location. Unapplied suggestions are kept in memory
+until the queue is replaced or the app is closed. The app asks before
+discarding generated suggestions.
+
+The SQLite database contains an `image_descriptions` table with `image_path`
+(the current filename relative to the database directory), `original_name`
+(the filename before approval), `description`, `model`, `sha256` (the 64-digit
+hexadecimal SHA-256 fingerprint of the image file's bytes), and
+`updated_at`. Keep the database alongside its images when moving the directory
+to preserve the links. Scanning and applying an already cataloged image updates
+its record to the new filename and description. Open the database in a SQLite
+viewer or query it with the SQLite command-line utility, if installed:
+
+```bash
+sqlite3 image-descriptions.sqlite3 'SELECT image_path, sha256, description FROM image_descriptions;'
+```
+
+The application uses the Python standard-library SQLite driver. No separate
+database server is needed.
 
 ## Command line
 
