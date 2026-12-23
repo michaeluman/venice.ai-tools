@@ -64,7 +64,8 @@ Model discovery and Suno tool discovery are read-only service calls. Image gener
 All desktop windows use [modules.qt_menus](../modules/qt_menus.py) for
 standard menu actions. `add_quit_action(window, file_menu=None)` returns a
 `QAction` that invokes the window's existing `close()` handler and creates a
-File menu when none is supplied. `add_about_menu(window, name, purpose)`
+File menu when none is supplied. It assigns Qt's `QKeySequence.StandardKey.Quit`
+so the shortcut follows the host platform. `add_about_menu(window, name, purpose)`
 returns the About action in a Help menu, displays the application's name and
 purpose, and credits Michael Uman. Project actions use their native create,
 open and save handlers, including their existing validation and unsaved-work

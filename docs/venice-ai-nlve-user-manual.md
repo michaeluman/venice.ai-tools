@@ -22,7 +22,8 @@ The editor does not require a Venice or Suno account. It uses a fixed 30 fps
 timeline and defaults to 1920 × 1080 output.
 
 Use **File → New Project** (`Ctrl+N`), **Open Project…** (`Ctrl+O`), or
-**Quit** (`Ctrl+Q`). Select **Help → About Non-linear Video Editor…** for
+**Quit** with the standard platform shortcut (`Ctrl+Q` on Linux and Windows,
+`Cmd+Q` on macOS). Select **Help → About Non-linear Video Editor…** for
 the program description and author credit.
 
 ![Editor window with media bin, preview, clip properties and timeline](../images/nonlinear-video-editor/editor.png)

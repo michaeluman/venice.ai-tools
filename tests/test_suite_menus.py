@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6.QtCore import QSettings
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 import install
@@ -107,7 +107,10 @@ class SuiteMenuTests(unittest.TestCase):
                     self.assertIn("File", menus)
                     self.assertIn("Help", menus)
                     actions = {action.text().replace("&", ""): action for action in menus["File"].actions()}
-                    self.assertEqual(actions["Quit"].shortcut().toString(), "Ctrl+Q")
+                    self.assertEqual(
+                        actions["Quit"].shortcuts(),
+                        QKeySequence.keyBindings(QKeySequence.StandardKey.Quit),
+                    )
                     if handlers:
                         for prefix, callback in zip(("New ", "Open "), callbacks):
                             action = next(action for label, action in actions.items() if label.startswith(prefix))

@@ -267,7 +267,8 @@ portable folder. Older single-recording projects can be opened directly, with
 their existing edits retained. Version 1 projects start with an empty edit
 history. Undo and redo history persists across project sessions.
 
-The File menu also includes **New Project…** (`Ctrl+N`) and **Quit** (`Ctrl+Q`).
+The File menu also includes **New Project…** (`Ctrl+N`) and **Quit** with the
+standard platform shortcut (`Ctrl+Q` on Linux and Windows, `Cmd+Q` on macOS).
 The window prompts for unsaved changes when opening, creating or quitting a
 project. **Help → About Audio Post-Processing…** displays application information
 and credits Michael Uman as the author.

@@ -121,7 +121,8 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 
 ## Desktop menus and window sizing
 
-Every graphical application has a **File → Quit** command (`Ctrl+Q`) and a
+Every graphical application has a **File → Quit** command with the native
+platform shortcut (`Ctrl+Q` on Linux and Windows, `Cmd+Q` on macOS) and a
 **Help → About…** dialog with an application description and author credit for
 Michael Uman. Choose **File → Theme → Light** or **Dark** to switch the
 appearance immediately. Each application remembers its selected theme for
