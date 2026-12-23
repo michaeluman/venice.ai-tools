@@ -34,7 +34,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -54,6 +54,8 @@ from PySide6.QtWidgets import (
 )
 
 from modules.qt_window import fit_window_to_available_screen
+from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_theme import add_theme_menu, theme_stylesheet
 
 
 # ---------------------------------------------------------------------------
@@ -1388,6 +1390,7 @@ class OneMinuteWindow(QMainWindow):
 
         self.thread = None
         self.worker = None
+        self.settings = QSettings("VeniceAI", "ClassicVideoGenerator")
 
         self.api_key = os.environ.get(
             "VENICE_API_KEY",
@@ -1398,6 +1401,9 @@ class OneMinuteWindow(QMainWindow):
             "Venice Wan 2.7 One-Minute Video"
         )
         self.resize(980, 720)
+        add_quit_action(self)
+        add_about_menu(self, "Venice AI Classic Video Generator",
+                       "Create a fixed one-minute video from four consecutive Wan 2.7 image-to-video clips.")
 
         self.source_file_edit = QLineEdit()
         self.source_file_edit.setPlaceholderText(
@@ -1451,7 +1457,7 @@ class OneMinuteWindow(QMainWindow):
         )
 
         self.build_layout()
-        self.apply_style()
+        add_theme_menu(self, self.settings, on_change=self.apply_style)
         fit_window_to_available_screen(self, center=True)
 
         QTimer.singleShot(
@@ -1528,9 +1534,9 @@ class OneMinuteWindow(QMainWindow):
             central_widget
         )
 
-    def apply_style(self):
-        """Apply dark GUI styling."""
-        self.setStyleSheet(
+    def apply_style(self, theme="dark"):
+        """Apply the selected GUI style."""
+        self.setStyleSheet(theme_stylesheet(
             """
             QMainWindow,
             QWidget {
@@ -1547,7 +1553,7 @@ class OneMinuteWindow(QMainWindow):
                 border-radius: 4px;
                 color: #f1f3f4;
                 padding: 7px;
-                selection-background-color: #2f80ed;
+                selection-background-color: #2f80ed; selection-color: palette(highlighted-text);
             }
 
             QPushButton {
@@ -1584,8 +1590,8 @@ class OneMinuteWindow(QMainWindow):
                 background: #2f80ed;
                 border-radius: 3px;
             }
-            """
-        )
+            """, theme
+        ))
 
     def choose_source_file(self):
         """Choose the starting reference image."""

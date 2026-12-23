@@ -220,6 +220,11 @@ class CharacterEditorTests(unittest.TestCase):
             editor = window.view_editor
             app.processEvents()
             self.assertEqual(editor.palette().color(QPalette.Window).name(), "#202124")
+            editor.theme_actions["light"].trigger()
+            self.assertTrue(window.theme_actions["light"].isChecked())
+            self.assertEqual(settings.value("appearance/theme"), "light")
+            editor.theme_actions["dark"].trigger()
+            self.assertTrue(window.theme_actions["dark"].isChecked())
             editor.prompt_edit.setPlainText("Change the color")
             with patch("modules.image_edit_gui.edit_image", return_value=self.images[2]):
                 editor.apply_button.click()

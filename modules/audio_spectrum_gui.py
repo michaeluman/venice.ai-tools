@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pyqtgraph as pg
+from modules.qt_theme import theme_palette
 from PySide6.QtCore import QTimer
 
 from modules.audio_timeline import SAMPLE_RATE
@@ -65,6 +66,19 @@ class PlaybackSpectrum(pg.PlotWidget):
         self._dirty = True
         if not self._timer.isActive():
             self._timer.start()
+
+    def set_theme(self, theme):
+        """Change analyzer colors without resetting samples or playback state."""
+        dark = theme == "dark"
+        palette = theme_palette(theme)
+        self.setBackground("#20252b" if dark else palette.base().color())
+        for name in ("left", "bottom"):
+            axis = self.getAxis(name)
+            axis.setPen(palette.mid().color())
+            axis.setTextPen(palette.text().color())
+        self.setLabel("left", "Level", units="dBFS", color=palette.text().color().name())
+        self.setLabel("bottom", "Frequency (Hz)", color=palette.text().color().name())
+        self.curve.setPen(pg.mkPen("#67c5ff" if dark else "#0072af", width=1.7))
 
     def reset(self):
         """Clear the analyzer after a stop, pause, seek or source change."""

@@ -11,7 +11,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QSignalBlocker, QThread, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSettings, Qt, QSignalBlocker, QThread, Signal
 from PySide6.QtGui import QAction, QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
@@ -22,8 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from modules.music_video import OperationCancelled
-from modules.qt_theme import theme_palette
+from modules.qt_theme import add_theme_menu
 from modules.qt_window import fit_window_to_available_screen
+from modules.qt_menus import add_about_menu, add_quit_action
 from modules.video_editor_preview import LivePreviewPlayer, prepare_track_preview
 from modules.video_editor import (
     AUDIO_TRACK_KINDS, Clip, DEFAULT_REVERB_DECAY, EFFECTS, FPS, MAX_BALANCE, MAX_GAIN_DB,
@@ -134,9 +135,17 @@ class TimelineWidget(QWidget):
         """Paint the ruler, media blocks, drag feedback, and synchronized playhead."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(event.rect(), QColor("#181b20"))
-        painter.fillRect(QRectF(0, 0, self.width(), self.RULER), QColor("#30343b"))
-        painter.setPen(QColor("#a7b2bf"))
+        dark = self.palette().window().color().lightness() < 128
+        canvas_color = QColor("#181b20" if dark else "#f8fafc")
+        ruler_color = QColor("#30343b" if dark else "#e6eaf0")
+        ruler_text = QColor("#a7b2bf" if dark else "#354354")
+        selected_header = QColor("#39434f" if dark else "#cce2fa")
+        normal_header = QColor("#262a30" if dark else "#ecf1f6")
+        track_text = QColor("#e1e6ee" if dark else "#253342")
+        muted_text = QColor("#818791" if dark else "#697688")
+        painter.fillRect(event.rect(), canvas_color)
+        painter.fillRect(QRectF(0, 0, self.width(), self.RULER), ruler_color)
+        painter.setPen(ruler_text)
         painter.drawText(QRectF(10, 0, self.HEADER - 12, self.RULER), Qt.AlignVCenter, "TRACKS")
         left, right = max(self.HEADER, event.rect().left()), event.rect().right()
         step = next((value for value in (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200)
@@ -145,32 +154,32 @@ class TimelineWidget(QWidget):
         last = math.ceil((right - self.HEADER) / self.scale)
         for second in range(first, max(first, last) + step, step):
             x = self._x(second * FPS)
-            painter.setPen(QColor("#3d444e"))
+            painter.setPen(QColor("#3d444e" if dark else "#c8cfd8"))
             painter.drawLine(QPointF(x, 25), QPointF(x, self.height()))
-            painter.setPen(QColor("#a7b2bf"))
+            painter.setPen(ruler_text)
             painter.drawText(QPointF(x + 4, 20), f"{second // 60:02d}:{second % 60:02d}")
         for index, track in enumerate(self.project.tracks):
             y = self.RULER + index * self.ROW
             painter.fillRect(QRectF(0, y, self.HEADER, self.ROW - 1),
-                             QColor("#39434f" if track.id == self.selected_track else "#262a30"))
+                             selected_header if track.id == self.selected_track else normal_header)
             painter.fillRect(QRectF(6, y + 9, 4, self.ROW - 18), QColor(LANE_COLORS[track.kind]))
             audible = track.id == self.solo_track if self.solo_track else track.enabled
-            painter.setPen(QColor("#e1e6ee" if audible else "#818791"))
+            painter.setPen(track_text if audible else muted_text)
             text = painter.fontMetrics().elidedText(track.name, Qt.ElideRight, self.HEADER - 106)
             painter.drawText(QRectF(17, y + 3, self.HEADER - 106, 23), Qt.AlignVCenter, text)
-            painter.setPen(QColor("#929caa"))
+            painter.setPen(QColor("#929caa" if dark else "#536173"))
             painter.drawText(QRectF(17, y + 24, self.HEADER - 106, 16), Qt.AlignVCenter,
                              "Solo" if track.id == self.solo_track else
                              KIND_NAMES[track.kind] if track.enabled else "Disabled")
             toggle, solo = self._track_buttons(index)
             for rect, label, selected in ((toggle, "On" if track.enabled else "Off", track.enabled),
                                            (solo, "Solo", track.id == self.solo_track)):
-                painter.setBrush(QColor("#527d58" if selected else "#30343b"))
-                painter.setPen(QColor("#b4c4d1"))
+                painter.setBrush(QColor("#527d58" if dark else "#416d4b") if selected else ruler_color)
+                painter.setPen(QColor("#b4c4d1" if dark else "#8794a3"))
                 painter.drawRoundedRect(rect, 3, 3)
-                painter.setPen(QColor("#ffffff"))
+                painter.setPen(QColor("#ffffff" if selected or dark else "#253342"))
                 painter.drawText(rect, Qt.AlignCenter, label)
-            painter.setPen(QColor("#30343b"))
+            painter.setPen(ruler_color)
             painter.drawLine(QPointF(self.HEADER, y + self.ROW - 1),
                              QPointF(self.width(), y + self.ROW - 1))
             for clip in self.project.clips:
@@ -183,7 +192,7 @@ class TimelineWidget(QWidget):
                 if not audible:
                     color = color.darker(180)
                 painter.setBrush(color)
-                painter.setPen(QPen(QColor("#f5d78e" if clip.id == self.selected_clip else color.lighter(130)),
+                painter.setPen(QPen(QColor(("#f5d78e" if dark else "#946313") if clip.id == self.selected_clip else color.lighter(130)),
                                     2 if clip.id == self.selected_clip else 1))
                 painter.drawRoundedRect(rect, 4, 4)
                 painter.setBrush(QColor(15, 20, 24, 110))
@@ -222,15 +231,16 @@ class TimelineWidget(QWidget):
         if self.ghost:
             clip, track, start = self.ghost
             rect = self._clip_rect(self.project.tracks.index(track), start, start + clip.duration)
-            ghost_color = QColor("#80d5e7")
+            ghost_color = QColor("#80d5e7" if dark else "#147a97")
             ghost_color.setAlpha(100)
             painter.setBrush(ghost_color)
-            painter.setPen(QPen(QColor("#80d5e7"), 2, Qt.DashLine))
+            painter.setPen(QPen(QColor("#80d5e7" if dark else "#147a97"), 2, Qt.DashLine))
             painter.drawRoundedRect(rect, 4, 4)
         x = self._x(self.playhead)
-        painter.setPen(QPen(QColor("#ff7770"), 2))
+        playhead_color = QColor("#ff7770" if dark else "#c63730")
+        painter.setPen(QPen(playhead_color, 2))
         painter.drawLine(QPointF(x, 0), QPointF(x, self.height()))
-        painter.fillRect(QRectF(x - 4, 0, 8, 11), QColor("#ff7770"))
+        painter.fillRect(QRectF(x - 4, 0, 8, 11), playhead_color)
 
     def mousePressEvent(self, event):
         """Select a clip or lane, or seek when clicking unoccupied timeline space."""
@@ -402,7 +412,8 @@ class ClipDialog(QDialog):
             self._refresh_audio_effects()
         self.error = QLabel()
         self.error.setWordWrap(True)
-        self.error.setStyleSheet("color: #ff9b93;")
+        dark = self.palette().window().color().lightness() < 128
+        self.error.setStyleSheet(f"color: {'#ff9b93' if dark else '#a32925'};")
         root.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Apply" if clip else "Add clip")
@@ -559,7 +570,7 @@ class PreviewScreen(QLabel):
         self.setWordWrap(True)
         self.setMinimumSize(220, 120)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.setStyleSheet("background: #111318; color: #a6afbd; border: 1px solid #3a4048;")
+        self.setStyleSheet("background: palette(base); color: palette(text); border: 1px solid palette(mid);")
         self.clear_frame("Build a preview to play your timeline.")
 
     def clear_frame(self, message):
@@ -589,6 +600,7 @@ class VideoEditorWindow(QMainWindow):
 
     def __init__(self, project_path=None, *, production_root=None, lyrics_path=None):
         super().__init__()
+        self.settings = QSettings("VeniceAI", "NonlinearVideoEditor")
         self.production_root = Path(production_root).resolve() if production_root else None
         self.lyrics_path = Path(lyrics_path) if lyrics_path else None
         self.project = VideoEditorProject()
@@ -608,6 +620,7 @@ class VideoEditorWindow(QMainWindow):
         self.resize(1350, 840)
         self.player = LivePreviewPlayer(self)
         self._build_ui()
+        add_theme_menu(self, self.settings, on_change=self._apply_theme)
         self.player.frameReady.connect(self.screen.show_frame)
         self.player.positionChanged.connect(self._player_position)
         self.player.playingChanged.connect(self._playback_state)
@@ -616,6 +629,16 @@ class VideoEditorWindow(QMainWindow):
         self._refresh()
         if project_path is not None:
             self._load_project(project_path)
+
+    def _apply_theme(self, theme):
+        """Refresh custom timeline and missing-media indicators in the selected appearance."""
+        self.appearance_theme = theme
+        self.timeline.update()
+        for index in range(self.assets.topLevelItemCount()):
+            item = self.assets.topLevelItem(index)
+            asset = self.project.asset(item.data(0, Qt.UserRole))
+            if asset and not Path(asset.path).is_file():
+                item.setForeground(0, QColor("#ff9b93" if theme == "dark" else "#a32925"))
 
     def _action(self, menu, label, slot, shortcut=None, toolbar=None):
         action = QAction(label, self)
@@ -628,7 +651,7 @@ class VideoEditorWindow(QMainWindow):
         return action
 
     def _build_ui(self):
-        file_menu = self.menuBar().addMenu("&Project")
+        file_menu = self.menuBar().addMenu("&File")
         edit_menu = self.menuBar().addMenu("&Edit")
         media_menu = self.menuBar().addMenu("&Media")
         lane_menu = self.menuBar().addMenu("&Tracks")
@@ -638,13 +661,15 @@ class VideoEditorWindow(QMainWindow):
         bar.setMovable(False)
         self.addToolBar(bar)
         if self.production_root is None:
-            self._action(file_menu, "New", self._new, "Ctrl+N")
-            self._action(file_menu, "Open…", self._open, "Ctrl+O", bar)
+            self._action(file_menu, "New Project", self._new, "Ctrl+N")
+            self._action(file_menu, "Open Project…", self._open, "Ctrl+O", bar)
         self._action(file_menu, "Save", self._save, "Ctrl+S", bar)
         if self.production_root is None:
             self._action(file_menu, "Save as…", self._save_as, "Ctrl+Shift+S")
         self._action(file_menu, "Output size…", self._output_size)
-        self._action(file_menu, "Quit", self.close, "Ctrl+Q")
+        add_quit_action(self, file_menu)
+        add_about_menu(self, "Non-linear Video Editor",
+                       "Edit multitrack video, stills, titles, subtitles and audio, and render local MP4 files.")
         self.undo_action = self._action(edit_menu, "Undo", self._undo, "Ctrl+Z")
         self.redo_action = self._action(edit_menu, "Redo", self._redo, "Ctrl+Shift+Z")
         bar.addSeparator()
@@ -701,7 +726,7 @@ class VideoEditorWindow(QMainWindow):
         self.assets.itemDoubleClicked.connect(lambda *_: self._place_asset())
         bin_layout.addWidget(self.assets)
         self.bin_summary = QLabel()
-        self.bin_summary.setStyleSheet("color: #acb4c0;")
+        self.bin_summary.setStyleSheet("color: palette(text);")
         bin_layout.addWidget(self.bin_summary)
         upper.addWidget(bin_panel)
 
@@ -876,7 +901,7 @@ class VideoEditorWindow(QMainWindow):
             item.setToolTip(0, asset.path)
             if not Path(asset.path).is_file():
                 item.setText(0, asset.name + " (missing)")
-                item.setForeground(0, QColor("#ff9b93"))
+                item.setForeground(0, QColor("#ff9b93" if self.appearance_theme == "dark" else "#a32925"))
             self.assets.addTopLevelItem(item)
             if asset.id == asset_id:
                 self.assets.setCurrentItem(item)
@@ -1523,7 +1548,6 @@ def main(argv=None):
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Non-linear Video Editor")
     app.setStyle("Fusion")
-    app.setPalette(theme_palette("dark"))
     window = VideoEditorWindow(args.project, production_root=args.production_root, lyrics_path=args.lyrics)
     fit_window_to_available_screen(window, center=True)
     window.show()

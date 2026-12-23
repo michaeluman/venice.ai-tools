@@ -13,8 +13,10 @@ from PySide6.QtWidgets import (
 import pyqtgraph as pg
 
 from modules.audio_timeline import SAMPLE_RATE
+from modules.qt_theme import theme_palette
 
 COLORS = ("#a8b4c2", "#67c5ff", "#e4a35f", "#78d7a1", "#d0a0ff", "#f2d37e", "#f390a6")
+LIGHT_COLORS = ("#526477", "#0072af", "#985210", "#117441", "#7740a1", "#956b00", "#ad385f")
 
 
 class SelectionViewBox(pg.ViewBox):
@@ -78,7 +80,31 @@ class AudioTimelineWidget(QWidget):
         self.ready = False
         self._syncing = False
         self._lanes = {}
+        self.theme = "dark"
         self._build_ui()
+
+    def set_theme(self, theme):
+        """Restyle the existing waveform plots without changing their range, data or selection."""
+        self.theme = theme
+        dark = theme == "dark"
+        palette = theme_palette(theme)
+        colors = COLORS if dark else LIGHT_COLORS
+        for index, lane in enumerate(self._lanes.values()):
+            plot = lane["plot"]
+            plot.setBackground("#20252b" if dark else palette.base().color())
+            axis = plot.getAxis("bottom")
+            axis.setPen(palette.mid().color())
+            axis.setTextPen(palette.text().color())
+            pen = pg.mkPen(colors[index % len(colors)], width=1)
+            lane["curve"].setPen(pen)
+            lane["right_curve"].setPen(pen)
+            for baseline in lane["baselines"]:
+                baseline.setPen(pg.mkPen("#535b64" if dark else "#c2c9d0"))
+            lane["playhead"].setPen(pg.mkPen("#f4e4a4" if dark else "#ae3d25", width=2))
+            for line in lane["region"].lines:
+                line.setPen(pg.mkPen("#91cefa" if dark else "#2879bd"))
+            for marker in lane["markers"]:
+                marker.setPen(pg.mkPen("#ec9c5c" if dark else "#a65320", style=Qt.DashLine))
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -207,7 +233,7 @@ class AudioTimelineWidget(QWidget):
                 bounds = project.timeline.recording_bounds(record.id, source_frames)
                 start = bounds[0] / SAMPLE_RATE if bounds else 0
                 heading = QLabel(f"{record.name}  ·  {start:.3f} s")
-                heading.setStyleSheet("QLabel { font-weight: bold; color: #b8c9da; padding: 3px; }")
+                heading.setStyleSheet("QLabel { font-weight: bold; color: palette(window-text); padding: 3px; }")
                 rows.addWidget(heading)
                 previous_recording = track.recording_id
             row = QWidget()
@@ -221,7 +247,7 @@ class AudioTimelineWidget(QWidget):
             select = QPushButton(text)
             select.setToolTip(name)
             select.setCheckable(True)
-            select.setStyleSheet("QPushButton:checked { background: #386fa8; border: 1px solid #83b6e5; }")
+            select.setStyleSheet("QPushButton:checked { background: palette(highlight); color: palette(highlighted-text); border: 1px solid palette(mid); }")
             select.clicked.connect(partial(self.select_track, name))
             controls_layout.addWidget(select)
             mix_controls = QHBoxLayout()
@@ -275,14 +301,16 @@ class AudioTimelineWidget(QWidget):
             region.setZValue(5)
             region.hide()
             plot.addItem(region)
+            markers = []
             for point in project.timeline.split_points(name, source_frames, track.recording_id):
                 marker = pg.InfiniteLine(pos=point / SAMPLE_RATE, angle=90,
                                          pen=pg.mkPen("#ec9c5c", style=Qt.DashLine))
                 plot.addItem(marker)
+                markers.append(marker)
             self._lanes[name] = dict(view=view, plot=plot, curve=curve, playhead=playhead,
                                      right_curve=right_curve, baselines=baselines, left_label=left_label,
                                      right_label=right_label, recording=track.recording_id,
-                                     region=region, select=select, checks=checks, data=data[name])
+                                     region=region, markers=markers, select=select, checks=checks, data=data[name])
             view.rangeDragged.connect(partial(self._drag_selection, name))
             view.timeClicked.connect(partial(self._click_time, name))
             region.sigRegionChanged.connect(partial(self._region_changed, name))
@@ -306,6 +334,7 @@ class AudioTimelineWidget(QWidget):
         self.set_cursor(self.cursor)
         self.set_selection(self.selection)
         self._display_channels()
+        self.set_theme(self.theme)
         self.refresh_controls()
 
     def select_track(self, name, *_):

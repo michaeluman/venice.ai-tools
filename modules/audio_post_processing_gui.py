@@ -10,7 +10,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThread, QUrl, Signal, Slot
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
@@ -31,7 +31,8 @@ from modules.audio_spectrum_gui import PlaybackSpectrum
 from modules.audio_timeline import SAMPLE_RATE, TimelineEdit
 from modules.audio_timeline_gui import AudioTimelineWidget
 from modules.music_video import OperationCancelled
-from modules.qt_theme import theme_palette
+from modules.qt_theme import add_theme_menu
+from modules.qt_menus import add_about_menu, add_quit_action
 
 
 class AudioWorker(QThread):
@@ -75,6 +76,7 @@ class AudioPostProcessingWindow(QMainWindow):
 
     def __init__(self, project_path=None):
         super().__init__()
+        self.settings = QSettings("VeniceAI", "AudioPostProcessing")
         self.project = None
         self.worker = None
         self._on_job_success = None
@@ -100,12 +102,17 @@ class AudioPostProcessingWindow(QMainWindow):
         self.player.errorOccurred.connect(self._playback_error)
 
         self._build_ui()
+        add_theme_menu(self, self.settings, on_change=self._apply_theme)
         self._reload_eq_presets()
         self.player.samplesReady.connect(self.spectrum.append_samples)
         self.player.playingChanged.connect(self._playback_state_changed)
         self._refresh_controls()
         if project_path is not None:
             self._load_project(project_path)
+
+    def _apply_theme(self, theme):
+        self.timeline.set_theme(theme)
+        self.spectrum.set_theme(theme)
 
     def _build_ui(self):
         self._build_menus()
@@ -385,7 +392,7 @@ class AudioPostProcessingWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._tab_changed)
 
     def _build_menus(self):
-        project_menu = self.menuBar().addMenu("&Project")
+        project_menu = self.menuBar().addMenu("&File")
         self.new_action = project_menu.addAction("&New Project…")
         self.new_action.setShortcut(QKeySequence.New)
         self.new_action.triggered.connect(self._new_project)
@@ -395,20 +402,10 @@ class AudioPostProcessingWindow(QMainWindow):
         self.save_action = project_menu.addAction("&Save Project")
         self.save_action.setShortcut(QKeySequence.Save)
         self.save_action.triggered.connect(self._save_project)
-        project_menu.addSeparator()
-        self.quit_action = project_menu.addAction("&Quit")
-        self.quit_action.setShortcut(QKeySequence("Ctrl+Q"))
-        self.quit_action.triggered.connect(self.close)
-
-        help_menu = self.menuBar().addMenu("&Help")
-        self.about_action = help_menu.addAction("&About Audio Post-Processing…")
-        self.about_action.triggered.connect(self._show_about)
-
-    def _show_about(self):
-        QMessageBox.about(self, "About Audio Post-Processing",
-                          "<h3>Audio Post-Processing</h3>"
-                          "<p>Author: Michael Uman</p>"
-                          "<p>Local audio waveform editing, stem separation, mixing and enhancement.</p>")
+        self.quit_action = add_quit_action(self, project_menu)
+        self.about_action = add_about_menu(
+            self, "Audio Post-Processing", "Local audio waveform editing, stem separation, mixing and enhancement.",
+        )
 
     def _refresh_controls(self):
         idle = self.worker is None
@@ -1181,7 +1178,6 @@ def main(argv=None):
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Audio Post-Processing")
     app.setStyle("Fusion")
-    app.setPalette(theme_palette("dark"))
     window = AudioPostProcessingWindow(args.project)
     window.show()
     return app.exec()

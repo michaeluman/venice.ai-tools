@@ -14,10 +14,12 @@ Follow the [suite installation guide](../README.md#installation), then open
 venice-ai-production
 ```
 
-Choose **Project → New Production…**, enter a name, and choose its parent
+Choose **File → New Production…**, enter a name, and choose its parent
 folder. The app creates a new folder named for the production. To return to it,
-choose **Project → Open Production…** and select `project.venice-suite.json` in
+choose **File → Open Production…** and select `project.venice-suite.json` in
 that folder. You can also pass the manifest as a command-line argument.
+Use **File → Quit** to close the production manager and **Help → About Venice
+AI Production Project…** for its program description and author credit.
 
 ![Production Project window with a selected Suno take, lyrics and the first published mix](../images/production-project/workspace.png)
 
@@ -42,7 +44,7 @@ with its own files and generation history.
 ## Edit and publish a mix
 
 1. Select the Suno take and choose **Open Audio Post-Processing**.
-2. Make your edits and use **Project → Save Project** in Audio
+2. Make your edits and use **File → Save Project** in Audio
    Post-Processing. You can edit the complete recording or separate stems
    first. See the [Audio Post-Processing manual](venice-ai-audio-post-processing-user-manual.md).
 3. In the production window, choose **Publish Saved Mix**. The app reads the
@@ -67,7 +69,7 @@ continues to use that mix.
    menu. Lyrics
    from Suno have no timecodes. Review the cues against your chosen mix after
    edits that change timing.
-4. Choose **Project → Save** to retain the editable timeline, then
+4. Choose **File → Save** to retain the editable timeline, then
    **Render MP4…**. The suggested destination is the production's `exports/`
    directory.
 

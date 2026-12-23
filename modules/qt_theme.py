@@ -1,6 +1,9 @@
-"""Shared Light and Dark Qt palettes for the desktop project editors."""
+"""Shared Light and Dark Qt palettes and persistent desktop theme menus."""
 
-from PySide6.QtGui import QColor, QPalette
+import re
+
+from PySide6.QtGui import QActionGroup, QColor, QPalette
+from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 
 def theme_palette(theme):
@@ -36,3 +39,73 @@ def theme_palette(theme):
     palette.setColor(QPalette.Disabled, QPalette.Highlight, QColor("#42464d" if dark else "#d4d4d4"))
     palette.setColor(QPalette.Disabled, QPalette.HighlightedText, disabled)
     return palette
+
+
+# The original custom desktop styles use these dark colors. Keep their sizing,
+# contrast roles and existing dark appearance while supplying light alternatives.
+LIGHT_STYLE_COLORS = {
+    "#202124": "#f0f0f0", "#292b2f": "#f5f6f7", "#2a2c30": "#e5e7e9",
+    "#2f3136": "#ffffff", "#2f80ed": "#2879bd", "#3c4043": "#e8e8e8",
+    "#4b4f58": "#b9bec6", "#5f6368": "#a5acb5", "#8b9098": "#737983",
+    "#aeb4bd": "#626a76", "#c9d1d9": "#41464d", "#d6d9df": "#3d4652",
+    "#f1f3f4": "#202124", "#6ea8fe": "#2879bd", "#ffffff": "#202124",
+    "#f8d866": "#805600",
+}
+
+
+def theme_stylesheet(stylesheet, theme):
+    """Adapt the suite's legacy dark CSS colors for a light UI, keeping layout rules intact."""
+    if theme == "light":
+        return re.sub(r"#[0-9a-fA-F]{6}\b", lambda match: LIGHT_STYLE_COLORS.get(
+            match.group().lower(), match.group()), stylesheet)
+    return stylesheet
+
+
+def add_theme_menu(window, settings, *, default="dark", on_change=None):
+    """Install File → Theme, restore its preference and return a callable theme setter.
+
+    ``on_change`` receives the selected theme after Qt's palette is applied, for
+    custom styles or render surfaces that need an explicit refresh.
+    """
+    file_menu = window.file_menu
+    quit_action = window.quit_action
+    preceding = file_menu.actions()[-2:-1]
+    before = preceding[0] if preceding and preceding[0].isSeparator() else quit_action
+    menu = QMenu("&Theme", file_menu)
+    file_menu.insertMenu(before, menu)
+    if before is quit_action:
+        file_menu.insertSeparator(quit_action)
+    group = QActionGroup(window)
+    group.setExclusive(True)
+    actions = window.theme_actions = {}
+
+    def set_theme(theme, *, remember=True):
+        if theme not in actions:
+            theme = default
+        app = QApplication.instance()
+        if app.style().objectName().lower() != "fusion":
+            app.setStyle("Fusion")
+        app.setPalette(theme_palette(theme))
+        actions[theme].setChecked(True)
+        if remember:
+            settings.setValue("appearance/theme", theme)
+            settings.sync()
+        if on_change is not None:
+            on_change(theme)
+        # Qt stylesheets cache palette-derived colors when first applied. Reapply
+        # local styles against the new palette, including styles that only set fonts.
+        for widget in (window, *window.findChildren(QWidget)):
+            stylesheet = widget.styleSheet()
+            if stylesheet:
+                widget.setStyleSheet("")
+                widget.setPalette(app.palette())
+                widget.setStyleSheet(stylesheet)
+
+    for theme in ("light", "dark"):
+        action = menu.addAction(theme.title())
+        action.setCheckable(True)
+        group.addAction(action)
+        action.triggered.connect(lambda _checked, choice=theme: set_theme(choice))
+        actions[theme] = action
+    set_theme(settings.value("appearance/theme", default, type=str), remember=False)
+    return set_theme

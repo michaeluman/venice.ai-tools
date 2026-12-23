@@ -31,7 +31,7 @@ Third-party materials retain their respective licenses and rights.
 | Story Writer | `venice-ai-story-writer` | Write and revise long-form Markdown with Venice chat models. |
 | Image Generator | `venice-ai-image` | Generate image variants with model-aware dimensions, styles, and parameters. |
 | Image Editor | `venice-ai-image-edit` | Compare an original image with successive prompt-driven edits and export revisions. |
-| Image to Text | `venice-ai-image-to-text` | Describe local images with a selectable Venice vision model and a cost estimate. |
+| Image to Text | `venice-ai-image-to-text` | Describe images with Venice vision models, archive originals and organize generated stories in projects. |
 | Character Editor | `venice-ai-character-editor` | Manage global and project-local characters, generate matching front, side and back views from text or reference images, and refine each image. |
 | Video Generator | `venice-ai-video` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
@@ -119,7 +119,23 @@ After installing the dependencies in your virtual environment, run the same test
 QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 ```
 
-## Desktop window sizing
+## Desktop menus and window sizing
+
+Every graphical application has a **File → Quit** command (`Ctrl+Q`) and a
+**Help → About…** dialog with an application description and author credit for
+Michael Uman. Choose **File → Theme → Light** or **Dark** to switch the
+appearance immediately. Each application remembers its selected theme for
+future launches. Project editors include **New Project** and **Open Project**
+commands in the File menu (or their production-specific equivalents). The
+Character Editor opens an existing project's library and creates new characters.
+For production-managed NLVE timelines, create or select timelines in the
+Production Project window.
+
+[View the File and Help menus of all 14 desktop applications](images/suite-menus.png).
+
+[Compare the Light and Dark themes across the suite](images/suite-themes.png).
+
+![About dialog with the application description and Michael Uman author credit](images/suite-about.png)
 
 Every desktop application bounds and centers its initial window within the
 current display's available work area. If a saved window position came from a
@@ -147,7 +163,7 @@ The video applications ask for a key at startup when `VENICE_API_KEY` is not pre
 ## Production Project
 
 Start the production manager with `venice-ai-production`. Choose
-**Project → New Production…** and **Import Suno Take…** to copy a downloaded
+**File → New Production…** and **Import Suno Take…** to copy a downloaded
 Suno take and its generation lyrics into a portable folder. Open Audio
 Post-Processing, save your edits, and select **Publish Saved Mix** in the
 production window. Choose a published mix with **Open NLVE Timeline** to add
@@ -219,7 +235,7 @@ When pricing metadata is available, the tool estimates the total request cost fo
 
 Use the **Prompt** menu to save a complete prompt configuration as JSON, save the prompt text as TXT, or load either format. Window layout, generation controls, and recently used directories are persisted between runs.
 
-Use **Project → Save Project As…** to store the current destination directory and filename prefix in a project JSON file. **Open Project…** applies those settings, and **Close Project** restores the standalone output settings.
+Use **File → New Project…** to create an image project JSON file with the current destination directory and filename prefix. If no output directory is selected, the new project's folder is used. **Save Project As…** saves a copy, **Open Project…** applies saved settings, and **Close Project** restores the standalone output settings.
 
 To edit an image, select a model labeled **Image-to-image**. Use **Add Images…** to attach local files and **Add Character…** to pick from the global character library. Character descriptions are included in the edit prompt, and characters with an image contribute a reference. The request needs at least one image. Drag entries to reorder them so the first image is the base image. The model determines how many images the request can include.
 
@@ -264,7 +280,18 @@ Repeating `--prompt` applies each instruction to the previous result. The output
 Open an image, choose a Venice vision model, and review the estimated USD cost
 before sending it. The default model is **Venice Uncensored 1.2**. Edit the
 instructions to request a caption, alt text, or a transcription of visible
-text, then copy the response or save it as TXT.
+text, then copy the response or save it as TXT. Save frequently used
+instructions as named custom prompts in the desktop app. Create a project by
+choosing a parent directory and entering a project name. Move successfully
+described images into its `images/` folder with numbered project filenames
+starting at revision `r01`, automatically save numbered stories in
+`descriptions/`, and browse prior images and results in
+**Project History**. Drag and drop images onto the preview while a project is
+open. Save project-specific model, prompt and token settings, or
+use **Save Project As…** to create an independently named copy. The desktop app also remembers
+your last model, token limit, image source and text export directories across restarts, and
+preselects the loaded image when you reopen the file picker.
+Choose the description display font and size from **Settings → Description Font…**.
 
 ```bash
 venice-ai-image-to-text
@@ -291,7 +318,7 @@ You can also pass an existing video, slideshow or Suno music project JSON file o
 
 ![Character Editor showing three character views](images/character-editor/01-turnaround.png)
 
-Choose **Settings → Theme → Light** or **Dark** to change the appearance. The selected theme is remembered and also applies to the integrated view editor.
+Choose **File → Theme → Light** or **Dark** to change the appearance. The selected theme is remembered and also applies to the integrated view editor.
 
 See the [Character Editor user manual](docs/venice-ai-character-editor-user-manual.md) for the illustrated workflow, scoped storage and compatibility with older characters.
 
@@ -385,7 +412,7 @@ To reopen a saved project directly, pass its JSON file:
 venice-ai-slideshow-project "/path/to/song.venice-slideshow-project.json"
 ```
 
-Choose **Settings → Theme → Light** or **Dark** to change the appearance. The application remembers your choice.
+Choose **File → Theme → Light** or **Dark** to change the appearance. The application remembers your choice.
 
 1. Create a project, choose the WAV or MP3 soundtrack, and set your preferred seconds per slide. The editor builds a slide plan covering the song. Choose the aspect ratio, overall visual style, and Venice text-to-image and reference image models. **Refresh Venice Models** retrieves the currently available selections.
 2. On **Slides**, enter each scene's prompt, adjust its duration, and select recurring characters from the global or project-local library. Use **Character Editor…** to create or refine them, then **Reload Character Library** to refresh the selections. Automatic mode uses the selected characters' reference images when available. You can also specify text-to-image, reference-to-image, or import a local still.
@@ -423,7 +450,7 @@ venice-ai-nlve path/to/film.nlve.json
 3. Drag clips on the timeline to reposition them. Double-click a clip to edit its trim, effect, or audio gain. Click the ruler to set the playhead, then select **Split at playhead** to split the selected clip.
 4. Add lanes with **Add track…**, create a **Color screen…**, **Title card…**, or **Subtitle…**, or import an SRT from the **Clips** menu. Use **Ripple cut…** to remove time across all tracks while maintaining synchronization.
 5. Double-click an audio or video clip with sound to set **Audio gain**, **Fade in**, **Fade out**, **Reverb mix** and **Reverb decay**. Select **Build preview** to prepare the edited tracks silently. During playback, use **Audio Mixer** to adjust each video or audio track’s volume and stereo balance, or click a lane’s **On/Off** or **Solo** button. Mixer and enable settings are saved and affect export. Solo is a temporary playback audition.
-6. Save the editable project as `.nlve.json`. Choose **Render MP4…** to export an H.264 video with AAC stereo sound. Set the frame dimensions in **Project → Output size…**.
+6. Save the editable project as `.nlve.json`. Choose **Render MP4…** to export an H.264 video with AAC stereo sound. Set the frame dimensions in **File → Output size…**.
 
 Local editing and rendering require FFmpeg, FFprobe and the shared Python
 environment, including PyAV for interactive preview. No Venice API key is needed. See the
@@ -503,14 +530,14 @@ Start the application:
 venice-ai-audio-post-processing
 ```
 
-1. Select **Project → New Project…** or **New from audio…**, choose one or more recordings, and select a destination parent folder for a portable audio project. Use **Import audio tracks…** to add more files.
+1. Select **File → New Project…** or **New from audio…**, choose one or more recordings, and select a destination parent folder for a portable audio project. Use **Import audio tracks…** to add more files.
 2. Choose a recording, use **Position…** or **Move to playhead** to arrange it, then choose a four- or six-stem Demucs model and **Extract stems** to separate that recording if desired.
 3. In **Timeline**, click to seek or drag to select a time range on the synchronized left and right waveforms. Choose the playback target and **Play selection**, with optional looping.
 4. Select an edit scope and use **Split**, **Silence**, **Ripple cut**, **Trim**, or fades. Undo and redo timeline edits, and export just the selected audio if desired.
 5. In **Mixer**, adjust gain, balance, mute and solo for each track, and apply noise reduction, bass/presence/treble EQ, frequency filters, and compression.
 6. Open **Graphic Equalizer** and choose a track to adjust ten frequency bands from 31.5 Hz to 16 kHz. Choose a built-in **Preset** for vocals, drums, bass, guitar, piano, spoken voice or the full mix, and use **Save preset…** to keep a custom curve for other projects. Use **Bypass graphic EQ** for comparison and **Reset to flat** to zero the band gains.
 7. Select **Render & play mix** or **Preview selected track**. Watch the live playback spectrum and adjust graphic EQ while listening. Use **Play recording source** to hear and analyze the selected source reference.
-8. Use **Project → Save Project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio. The Project menu also provides **Open Project…** and **Quit**.
+8. Use **File → Save Project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio. The File menu also provides **Open Project…** and **Quit**.
 
 Select **Help → About Audio Post-Processing…** for the application information and author credit.
 

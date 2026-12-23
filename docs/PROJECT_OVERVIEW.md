@@ -20,6 +20,12 @@ point for other tools in the collection. A song can become a music video, a
 story can become a narrated production, and a single image can become the
 opening frame of a cinematic sequence.
 
+Each graphical tool provides a File menu with Quit and a Help menu with an
+About dialog describing the tool and crediting its author, Michael Uman. The
+File menu also provides Light and Dark themes, with the selected appearance
+remembered for each application. The project editors use the File menu to
+create and open their native projects.
+
 ## Turn a song idea into a complete music video
 
 Music is one of the most powerful examples of how the tools work together. An
@@ -93,7 +99,7 @@ playback spectrum while adjusting the graphic EQ. Preview the selected track,
 compare a rendered mix against the original, and export a peak-protected WAV
 or individual enhanced stems for further production. The application keeps the
 original and extracted audio in the project, with edit history and mixer
-settings stored separately. The Project menu provides the new, open, save and
+settings stored separately. The File menu provides the new, open, save and
 quit commands. Processing requires FFmpeg and the shared Python environment, and
 Demucs may download weights at first use.
 
@@ -224,7 +230,18 @@ together. Screenshot from an offline demonstration.*
 caption, alt text, or transcription. Choose from available Venice vision
 models, edit the instructions, and compare estimated costs before sending the
 image. The tool starts with Venice Uncensored 1.2 and supports both desktop
-and command-line use.
+and command-line use. The desktop app remembers image and text export
+directories across sessions, preselects the current image in the file picker,
+and lets you save and reuse named custom prompts. An optional project archives
+successfully described images under numbered project filenames starting at
+revision `r01` and records every generated description. New projects create a
+named folder in the selected parent directory. The desktop app remembers the
+vision model and completion token limit. Save the project's current instructions
+and generation settings, or copy the project with **Save Project As…**.
+An open project also enables drag and drop onto the image preview.
+Each successful description is automatically saved as a numbered TXT file. Revisit images,
+instructions, and results in **Project History**.
+The Settings menu provides a persistent description font and size preference.
 
 ### Give images motion
 

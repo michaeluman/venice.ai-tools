@@ -61,6 +61,15 @@ Model discovery and Suno tool discovery are read-only service calls. Image gener
 
 ### Common conventions
 
+All desktop windows use [modules.qt_menus](../modules/qt_menus.py) for
+standard menu actions. `add_quit_action(window, file_menu=None)` returns a
+`QAction` that invokes the window's existing `close()` handler and creates a
+File menu when none is supplied. `add_about_menu(window, name, purpose)`
+returns the About action in a Help menu, displays the application's name and
+purpose, and credits Michael Uman. Project actions use their native create,
+open and save handlers, including their existing validation and unsaved-work
+checks.
+
 - Paths are usually strings or `pathlib.Path` values. Functions that use path methods directly require a `Path` object as documented.
 - Resource paths stored in modern project documents are relative to the project root when the asset is owned by the project. Global and project-local character references are resolved through their respective libraries. Legacy paths may be absolute or relative to the project document.
 - Quantities such as subtitle positions, media durations, delays and slide durations use seconds. The slideshow renderer converts seconds to frame counts at 30 fps.
@@ -89,7 +98,7 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Story Writer | [venice-ai-story-writer.py](../venice-ai-story-writer.py) | `tts` for narration. Venice chat and prompt management are implemented in the script. |
 | Image Generator | [venice-ai-image.py](../venice-ai-image.py) | `venice_pricing`, `tts` (credentials), `video_project` (character library). |
 | Image Editor | [venice-ai-image-edit.py](../venice-ai-image-edit.py) | `image_edit`, `image_edit_gui`. The executable dispatches to the CLI when arguments are supplied. |
-| Image to Text | [venice-ai-image-to-text.py](../venice-ai-image-to-text.py) | `image_to_text`, `image_to_text_gui`, `image_edit` for image decoding. Arguments select CLI mode. |
+| Image to Text | [venice-ai-image-to-text.py](../venice-ai-image-to-text.py) | `image_to_text`, `image_to_text_gui`, `image_to_text_project`, `image_edit` for image decoding. Arguments select CLI mode. |
 | Character Editor | [venice-ai-character-editor.py](../venice-ai-character-editor.py) | `character_editor`, `character_editor_gui`, `video_project`, `slideshow_project`, `image_edit`, `image_edit_gui`, `qt_theme`. |
 | Video Generator | [venice-ai-video.py](../venice-ai-video.py) | `music_video` for cancellation and subprocess execution. The script contains the video-model, quote, generation and stitching worker used by the Project Builder. |
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
@@ -318,7 +327,7 @@ The Qt layer presents the reusable image session with two previews, model contro
 
 ### ImageEditorWindow (QMainWindow)
 
-`ImageEditorWindow()` creates the model selector, API key field, preview widgets and active revision controls. Its principal state is `session` (an `EditSession` or `None`), `source_path`, `saved_revisions`, and the active `worker`. Its Qt settings namespace is `VeniceAI/ImageEditor`.
+`ImageEditorWindow(*, theme_settings=None, on_theme_change=None)` creates the model selector, API key field, preview widgets and active revision controls. Its principal state is `session` (an `EditSession` or `None`), `source_path`, `saved_revisions`, and the active `worker`. Its Qt settings namespace is `VeniceAI/ImageEditor`. An embedded editor can supply its parent application's `QSettings` and a theme-change callback to share the appearance preference.
 
 | Method | Behavior |
 | --- | --- |
@@ -1448,7 +1457,17 @@ print(draft["style"])
 
 Source file [modules/qt_theme.py](../modules/qt_theme.py).
 
-`theme_palette(theme)` creates and returns a PySide6 `QPalette`. Supply `"dark"` for the dark appearance or `"light"` for the light appearance. The function also assigns disabled control colors and link, selection and tooltip colors. It is shared by the Suno Music Project and Music Slideshow interfaces.
+`theme_palette(theme)` creates and returns a PySide6 `QPalette`. Supply `"dark"` for the dark appearance or `"light"` for the light appearance. The function also assigns disabled control colors and link, selection and tooltip colors. All 14 graphical applications use the shared palette.
+
+After creating the File menu with `modules.qt_menus.add_quit_action`, call
+`add_theme_menu(window, settings, default="dark", on_change=None)` to insert
+the Light and Dark choices before Quit and restore the saved theme from the
+app's `QSettings` object. The returned callable accepts a theme name, applies
+the palette and updates the menu's selected action and stored preference.
+The optional `on_change(theme)` callback runs after the palette changes so
+custom-styled windows, rich-text documents and plot widgets can refresh
+their colors. `theme_stylesheet(stylesheet, theme)` converts the existing dark
+stylesheet colors to their light equivalents without changing layout rules.
 
 ### Example — use the shared palette
 
@@ -1464,7 +1483,11 @@ app.setPalette(palette)
 assert palette.color(QPalette.ColorRole.Window).name() == "#202124"
 ```
 
-A desktop application can keep the theme name in `QSettings` and apply the corresponding palette during startup or when its preferences change.
+The theme preference is stored under `appearance/theme` in each app's own
+settings. The integrated character view editor shares the Character Editor's
+theme settings and updates both menus together. Audio timeline color changes
+preserve waveform data, zoom, selection and playhead position, while the NLVE
+timeline repaints with the selected palette.
 
 ### Keeping Qt windows on the active display
 
@@ -1782,7 +1805,7 @@ stem extraction, waveform workers, mixer controls, the graphic equalizer tab,
 timeline edits and `AudioPreviewPlayer`. Graphic EQ controls select the same
 mixer track, update its immutable `TrackSettings` through the normal mixer
 change handler and pass new band gains to the playing preview.
-The Project menu actions share the window's existing new, open and save handlers
+The File menu actions share the window's existing new, open and save handlers
 and their enabled states. Quit uses the window's normal close event. The Help
 menu opens the About dialog with the author credit.
 `AudioTimelineWidget(parent=None)` in
@@ -2005,8 +2028,64 @@ Import the synchronous service functions from
 [modules.image_to_text](../modules/image_to_text.py). They are usable without
 Qt. For a desktop interface, use
 `modules.image_to_text_gui.ImageToTextWindow()` with a running `QApplication`.
-`open_image(path)` loads and previews the source and resets the previous
-description. Invalid images raise an error without replacing the open image.
+`open_image(path, *, remember_source=True)` loads and previews the source, resets the previous
+description, and persists the directory in `QSettings("VeniceAI", "ImageToText")`
+under `paths/input` when `remember_source` is true. Invalid images raise an error without replacing the open
+image or its saved directory. Successful text exports persist `paths/output`
+in the same settings when working outside a project. Each value is an independent absolute directory path.
+The main preview accepts a single local PNG, JPEG, or WebP file from Qt drag and
+drop while a project is open and idle. The drop handler uses `open_image(path)`
+and a copy drop action. Project archival and source removal occur after a
+successful description.
+The desktop prompt library stores each custom prompt under `prompts/custom/`
+in the same settings, using the hexadecimal encoding of the case-folded
+UTF-8 name as its key. Each value is a map containing the display `name` and
+the full multiline `text`. Prompt names are unique regardless of case.
+The description display font is stored under `appearance/description_font`
+as a `QFont.toString()` value. The GUI restores it to the main and history
+description widgets and updates both through Settings → Description Font.
+
+The optional [modules.image_to_text_project](../modules/image_to_text_project.py)
+project API uses a version 1 `project.venice-image-to-text-project.json` manifest
+in a named directory created beneath the selected parent directory. The name
+entered in the New Project dialog becomes the project name, and
+`images/` and `descriptions/` contain numbered project-named assets. New images
+use the filename `<project>-<image number>-r01.<extension>` and story exports
+use `<project>-<description number>.txt`. Existing image paths without the
+revision suffix remain valid. The manifest
+stores image numbers, original filenames, SHA-256 digests and relative paths,
+plus description numbers, image references, prompts, model IDs, token limits,
+`ImageDescription` values and exported text paths (which may be empty in older projects). The entire directory
+can be relocated without changing its links. Project writes use a lock and an
+atomic JSON update. The original image is removed only after its exact bytes,
+numbered UTF-8 story file, and description record have been saved successfully.
+
+The optional `settings` object in the version 1 manifest contains the current
+`ProjectSettings(model, max_tokens, prompt, model_name="")`. The GUI initializes
+these settings when creating a project, saves them explicitly through Save Project,
+and records the request settings after a successful description. For older
+manifests without `settings`, the last generated description supplies the values
+when available.
+
+| Project API | Behavior |
+| --- | --- |
+| `ImageToTextProject.create(directory, name=None, *, settings=None)` | Create the named project folder beneath an existing parent, immediately including the manifest and resource directories. With `name=None`, initialize the supplied existing directory. Existing projects are protected from replacement. |
+| `ImageToTextProject.load(directory)` | Load and validate the manifest and internal file references. |
+| `project.save(settings=None)` | Atomically save the `ProjectSettings` and existing history and restore missing description files. |
+| `project.restore_missing_descriptions()` | Restore missing or previously unexported story files from recorded descriptions, preserve existing text files, and return the number of files restored. The GUI invokes this on project open. |
+| `project.save_as(directory, name, *, settings=None)` | Create an independent named copy of a project with recorded images, descriptions, and text exports. Keep the record numbers and rename assets and relative links for the copy. Return the new `ImageToTextProject`. |
+| `project.record_description(source, image, result, *, prompt, model, max_tokens, model_name="")` | Archive an `EditImage` snapshot, automatically create a numbered story TXT file, record an `ImageDescription`, and update the project settings. Return `(ProjectImage, ProjectDescription, warning)` where the warning describes any retained or changed original. |
+| `project.image_path(image)` | Resolve a `ProjectImage` within the project image directory. |
+| `project.story_name(description)` | Return the numbered story name for its generated or exported description. |
+| `project.export_description(number)` | Save a generated record to a numbered UTF-8 TXT file in `descriptions/`, returning its path and preserving existing unrelated files. |
+
+`paths/project` remembers the parent directory used by the project's directory chooser.
+The GUI persists the selected model ID, display name, and completion token
+limit in `generation/model`, `generation/model_name`, and `generation/max_tokens`.
+Opening a project restores its saved instructions, model ID and token limit.
+Model refresh replaces the temporary saved-model
+entry with current catalog pricing and falls back to the default model if the
+saved model is unavailable.
 
 | API | Behavior |
 | --- | --- |

@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
@@ -23,8 +23,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from modules.qt_theme import theme_palette
+from modules.qt_theme import add_theme_menu
 from modules.qt_window import fit_window_to_available_screen
+from modules.qt_menus import add_about_menu, add_quit_action
 from modules.suno_guitar_drums import (
     DEFAULT_DRUM_STYLE, guitar_drum_paths, import_guitar, parse_alignment, run_guitar_drums,
 )
@@ -377,7 +378,7 @@ class MusicProjectWindow(QMainWindow):
         self.player = None
         self.audio_output = None
         self._build_window()
-        self.set_theme(self.settings.value("appearance/theme", "light", type=str))
+        self._apply_theme = add_theme_menu(self, self.settings, default="light")
         self._set_draft(DEFAULT_DRAFT)
         self._update_controls()
         fit_window_to_available_screen(self, center=True)
@@ -400,21 +401,13 @@ class MusicProjectWindow(QMainWindow):
         self.file_menu.addSeparator()
         self.drums_action = self._action("Guitar to Drums…", self.open_guitar_drums)
         self.folder_action = self._action("Open Project Folder", self.open_folder)
-        self._action("Quit", self.close, QKeySequence.Quit)
+        add_quit_action(self, self.file_menu)
 
         settings_menu = self.menuBar().addMenu("&Settings")
         self.browser_action = settings_menu.addAction("Suno Authorization Browser…")
         self.browser_action.triggered.connect(self.choose_authorization_browser)
-        theme_menu = settings_menu.addMenu("Theme")
-        theme_group = QActionGroup(self)
-        theme_group.setExclusive(True)
-        self.theme_actions = {}
-        for theme in ("light", "dark"):
-            action = theme_menu.addAction(theme.title())
-            action.setCheckable(True)
-            theme_group.addAction(action)
-            action.triggered.connect(lambda _checked, value=theme: self.set_theme(value))
-            self.theme_actions[theme] = action
+        add_about_menu(self, "Suno AI Music Project",
+                       "Draft lyrics and styles, generate music with Suno, and manage each song's project and takes.")
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -553,14 +546,7 @@ class MusicProjectWindow(QMainWindow):
 
     def set_theme(self, theme):
         """Apply the theme immediately to the application and remember the selection."""
-        if theme not in self.theme_actions:
-            theme = "light"
-        app = QApplication.instance()
-        app.setStyle("Fusion")
-        app.setPalette(theme_palette(theme))
-        self.theme_actions[theme].setChecked(True)
-        self.settings.setValue("appearance/theme", theme)
-        self.settings.sync()
+        self._apply_theme(theme)
 
     def _update_songwriting_controls(self, *_args):
         self.songwriting_button.setEnabled(bool(self.venice_model.currentData() and self.description.toPlainText().strip()))

@@ -47,6 +47,8 @@ from modules.tts import (
     voices_for_model,
 )
 from modules.qt_window import fit_window_to_available_screen
+from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_theme import add_theme_menu, theme_stylesheet
 
 
 API_URL = "https://api.venice.ai/api/v1/chat/completions"
@@ -702,6 +704,11 @@ class StoryWriterWindow(QMainWindow):
 
         self.setWindowTitle("Venice AI Story Writer")
         self.resize(980, 760)
+        file_menu = self.menuBar().addMenu("&File")
+        self.save_story_action = file_menu.addAction("Save Story…", self.save_story, "Ctrl+S")
+        add_quit_action(self, file_menu)
+        add_about_menu(self, "Venice AI Story Writer",
+                       "Write and revise stories with Venice text models, export documents and create narration.")
 
         self.api_key_edit = QLineEdit(get_venice_api_key() or "")
         self.api_key_edit.setEchoMode(QLineEdit.Password)
@@ -785,7 +792,7 @@ class StoryWriterWindow(QMainWindow):
         self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
 
         self.build_layout()
-        self.apply_style()
+        add_theme_menu(self, self.settings, on_change=self.apply_style)
         fit_window_to_available_screen(self, center=True)
 
         shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
@@ -875,9 +882,10 @@ class StoryWriterWindow(QMainWindow):
         container.setLayout(layout)
         return container
 
-    def apply_style(self):
-        """Apply a compact dark Qt stylesheet."""
-        self.setStyleSheet(
+    def apply_style(self, theme="dark"):
+        """Apply the selected theme while preserving the compact control layout."""
+        self.appearance_theme = theme
+        self.setStyleSheet(theme_stylesheet(
             """
             QMainWindow,
             QWidget {
@@ -895,7 +903,7 @@ class StoryWriterWindow(QMainWindow):
                 border-radius: 4px;
                 color: #f1f3f4;
                 padding: 7px;
-                selection-background-color: #2f80ed;
+                selection-background-color: #2f80ed; selection-color: palette(highlighted-text);
             }
             QPushButton {
                 background: #3c4043;
@@ -918,8 +926,19 @@ class StoryWriterWindow(QMainWindow):
                 background: #3c4043;
                 height: 4px;
             }
-            """
-        )
+            """, theme
+        ))
+        if self.current_entry is not None:
+            cursor = self.story_display.textCursor()
+            anchor, position = cursor.anchor(), cursor.position()
+            scroll = self.story_display.verticalScrollBar().value()
+            self.story_display.setHtml(self.response_html(self.current_entry.response, theme=theme))
+            cursor = self.story_display.textCursor()
+            end = self.story_display.document().characterCount() - 1
+            cursor.setPosition(min(anchor, end))
+            cursor.setPosition(min(position, end), QTextCursor.KeepAnchor)
+            self.story_display.setTextCursor(cursor)
+            self.story_display.verticalScrollBar().setValue(scroll)
 
     def selected_model(self):
         """Return the selected Venice model ID."""
@@ -1195,13 +1214,13 @@ class StoryWriterWindow(QMainWindow):
 
     def refresh_response_display(self, response):
         """Render the latest response as styled HTML in the response display."""
-        self.story_display.setHtml(self.response_html(response))
+        self.story_display.setHtml(self.response_html(response, theme=self.appearance_theme))
         cursor = self.story_display.textCursor()
         cursor.movePosition(QTextCursor.Start)
         self.story_display.setTextCursor(cursor)
         self.story_display.ensureCursorVisible()
 
-    def response_html(self, response):
+    def response_html(self, response, *, theme="dark"):
         """Return a styled HTML document for the latest model response."""
         body = markdown_html(response) or "<p class=\"empty\">No response yet.</p>"
 
@@ -1212,7 +1231,7 @@ class StoryWriterWindow(QMainWindow):
                 "<head>",
                 "<meta charset=\"utf-8\">",
                 "<style>",
-                self.document_css(),
+                self.document_css(theme),
                 "</style>",
                 "</head>",
                 "<body>",
@@ -1298,9 +1317,9 @@ class StoryWriterWindow(QMainWindow):
         return "<br>\n".join(html.escape(line) for line in text.splitlines())
 
     @staticmethod
-    def document_css():
-        """Return CSS for readable generated documents inside QTextBrowser."""
-        return """
+    def document_css(theme="dark"):
+        """Return CSS for readable generated documents in the requested theme."""
+        return theme_stylesheet("""
             body {
                 background: #2f3136;
                 color: #f1f3f4;
@@ -1391,7 +1410,7 @@ class StoryWriterWindow(QMainWindow):
             .response th {
                 background: #3c4043;
             }
-        """
+        """, theme)
 
     def clear_prompt(self):
         """Clear only the prompt editor, preserving the retained session context."""
@@ -1709,6 +1728,7 @@ class StoryWriterWindow(QMainWindow):
         self.clear_prompt_button.setEnabled(not generating)
         self.clear_response_button.setEnabled(not generating)
         self.save_story_button.setEnabled(not generating)
+        self.save_story_action.setEnabled(not generating)
         self.save_format_combo.setEnabled(not generating)
         self.export_session_button.setEnabled(not generating)
         self.save_html_button.setEnabled(not generating)

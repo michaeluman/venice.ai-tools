@@ -21,6 +21,10 @@ venice-ai-nlve path/to/film.nlve.json
 The editor does not require a Venice or Suno account. It uses a fixed 30 fps
 timeline and defaults to 1920 × 1080 output.
 
+Use **File → New Project** (`Ctrl+N`), **Open Project…** (`Ctrl+O`), or
+**Quit** (`Ctrl+Q`). Select **Help → About Non-linear Video Editor…** for
+the program description and author credit.
+
 ![Editor window with media bin, preview, clip properties and timeline](../images/nonlinear-video-editor/editor.png)
 
 The media bin is on the left, the program preview is in the center, and the
@@ -33,7 +37,7 @@ To open an existing timeline at startup, pass its `.nlve.json` path to
 Timeline** in the production window. That starts the timeline with the chosen
 mix and copies external media imports into the production. **Clips → View
 Production Lyrics…** displays lyrics when they were available at import.
-**Project → Save**
+**File → Save**
 saves the current production timeline, and **Render MP4…** starts in
 `exports/`.
 
@@ -204,7 +208,7 @@ Reverb and clip gain stay with the surviving pieces.
    order can change without rebuilding. Rebuild after edits to media, clips or output
    dimensions. Preview preparation runs in the background and can be cancelled
    using **Cancel render**. Relink missing media before auditioning that lane.
-4. Choose **Project → Output size…** for 720p, 1080p, 4K, portrait, or square
+4. Choose **File → Output size…** for 720p, 1080p, 4K, portrait, or square
    output. The current size is shown above the timeline.
 5. Select **Render MP4…** (Ctrl+R), choose an output filename, and wait for
    the render to complete. The result is an H.264 MP4 at 30 fps with AAC
@@ -213,7 +217,7 @@ Reverb and clip gain stay with the surviving pieces.
 
 ## Save and reopen
 
-Select **Project → Save** (Ctrl+S) or **Save as…** to write a versioned
+Select **File → Save** (Ctrl+S) or **Save as…** to write a versioned
 `.nlve.json` file containing the media bin, track order, clip timing, effects,
 title and subtitle text, clip audio gain, fades and reverb, track volume
 and balance, and frame dimensions. Older projects load with neutral mixer
@@ -225,6 +229,6 @@ Keep the originals available. To move a self-contained project, keep the
 project file and its source files in the same relative folder structure.
 Missing media are marked in the bin and can be relinked.
 
-Use **Project → Open…** to continue editing a saved timeline. The undo/redo
+Use **File → Open Project…** to continue editing a saved timeline. The undo/redo
 history, solo audition and cached preview are session data; build a new
 preview when reopening a project. Track enable settings are saved.

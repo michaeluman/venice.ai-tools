@@ -40,7 +40,7 @@ class StillTitlePreview(QLabel):
         self.setWordWrap(True)
         self.setMinimumSize(200, 150)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.setStyleSheet("background: #151618; color: #b8bcc4; border: 1px solid #4b4f58; border-radius: 4px;")
+        self.setStyleSheet("background: palette(base); color: palette(text); border: 1px solid palette(mid); border-radius: 4px;")
         self.update_preview()
 
     def set_path(self, path):

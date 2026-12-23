@@ -466,6 +466,14 @@ class AudioProcessingTests(unittest.TestCase):
         widget.set_cursor(10000)
         self.assertAlmostEqual(original["playhead"].value(), 10000 / SAMPLE_RATE)
         self.assertAlmostEqual(bass["playhead"].value(), 10000 / SAMPLE_RATE)
+        zoom = bass["view"].viewRange()[0][:]
+        widget.set_theme("light")
+        self.assertEqual(bass["plot"].backgroundBrush().color().name(), "#ffffff")
+        self.assertEqual(widget.selection, (8820, 17640))
+        np.testing.assert_allclose(bass["view"].viewRange()[0], zoom)
+        self.assertAlmostEqual(bass["playhead"].value(), 10000 / SAMPLE_RATE)
+        widget.set_theme("dark")
+        self.assertEqual(bass["plot"].backgroundBrush().color().name(), "#20252b")
         edits = []
         widget.editRequested.connect(edits.append)
         widget.scope.setCurrentIndex(0)
@@ -488,7 +496,7 @@ class AudioProcessingTests(unittest.TestCase):
         self.__class__.qt_app = QApplication.instance() or QApplication([])
         window = AudioPostProcessingWindow()
         window.show()
-        self.assertEqual([action.text() for action in window.menuBar().actions()], ["&Project", "&Help"])
+        self.assertEqual([action.text() for action in window.menuBar().actions()], ["&File", "&Help"])
         self.assertFalse(window.save_action.isEnabled())
         self.assertTrue(window.open_action.isEnabled())
         with patch("modules.audio_post_processing_gui.QFileDialog.getOpenFileNames", return_value=([], "")) as new:

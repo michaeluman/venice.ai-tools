@@ -11,24 +11,136 @@ choose **Venice AI Image to Text** in the applications menu. From the source
 checkout, activate the shared Python environment and run
 `python venice-ai-image-to-text.py`.
 
+Use **File → New Project…**, **Open Project…**, **Save Project**,
+**Save Project As…**, **Close Project**,
+**Open Image…**, **Save Text…**, **Save Prompt…**, or **Quit**. Use
+**Help → About Venice AI Image to Text…** for the application information.
+Use **Settings → Description Font…** to adjust the description display.
+
 Set `VENICE_API_KEY` in your environment or in a local `.env` or `venice.env`
 file. You can also enter it in **Venice API key** in the desktop app.
 
 ## Describe an image
 
 1. Select **Open Image…** and choose an image.
-2. Select a **Vision model**. The initial choice is **Venice Uncensored 1.2**.
+2. Select a **Vision model**. On first launch, the default is **Venice Uncensored 1.2**.
    Select **Refresh Models** to reload available models and prices from Venice.
-3. Edit **Instructions** for the result you want. For example, enter
-   “Transcribe the visible text, preserving line breaks.”
+3. Edit **Instructions** or choose a saved prompt for the result you want.
+   For example, enter “Transcribe the visible text, preserving line breaks.”
 4. Set **Max tokens** and review **Cost**. The limit includes reasoning
-   tokens when the model uses them.
+   tokens when the model uses them. The desktop app remembers the selected
+   vision model and token limit across restarts.
 5. Select **Describe Image** to send the image and instructions to Venice.
-   Use **Copy Text** or **Save Text…** to keep the result.
+   A project saves each result automatically. In standalone mode, use
+   **Copy Text** or **Save Text…** to keep the result.
 
 ![Image to Text showing a local image preview, vision model, cost estimate, and description](../images/image-to-text.png)
 
 *Desktop app running with a local sample image and a mocked Venice response.*
+
+### Work with a project
+
+1. Click **New Project…** or choose it from **File**. Select the parent
+   directory where the project should live, then enter the **Project name**
+   and click **OK**. The app immediately creates a folder with that name,
+   the project manifest, and the `images/` and `descriptions/` directories.
+   For example, choosing `Documents/Projects` and naming the project
+   `Cedar Lake` creates `Documents/Projects/Cedar Lake/`.
+
+   ![New Project name dialog after selecting the parent directory](../images/image-to-text-new-project.png)
+2. Open an image from your source directory, or drag and drop one PNG, JPEG,
+   or WebP file onto the image preview. The drop site is available while a
+   project is open and ready for another image. Click **Describe Image** to
+   generate its description.
+
+   ![Empty project image preview labeled as a drag and drop site](../images/image-to-text-drop-site.png)
+
+   After Venice returns a description, the app saves the original image bytes
+   in the project's `images/` directory with a name such as `Cedar Lake-001-r01.png`.
+   Each newly archived source image starts at revision `r01`.
+   Once the image, description file, and project record are saved, the app
+   removes the source file.
+   Failed requests leave the source in place. If a source changes while a request
+   is running, the app archives the described snapshot and keeps the changed file.
+3. After each successful description, the app automatically saves a numbered
+   story such as `Cedar Lake-001.txt` in the project's `descriptions/` directory.
+   Each new description gets its own number. **Save Text** can save a copy again
+   or restore a missing file. It reuses the existing file when the contents match.
+4. Continue opening images from your source directory. The app moves and names
+   each described image in the same project. Describing an archived image again
+   adds another description linked to that image using its existing filename.
+
+Choose **Project History** to select a previously archived image, preview it,
+and select any of its generated descriptions. The browser shows the original
+instructions and model, the result, and its numbered story name.
+Use **Copy Text**, **Save Text**, or **Open in Describe** to work with that
+image again. The project manifest also stores the full generated text.
+
+![Project History displaying a numbered image and its generated stories](../images/image-to-text-project-history.png)
+
+Use **File → Save Project** (`Ctrl+S`) to save the current vision model,
+token limit, and instructions in the project manifest. Successful descriptions
+also update these settings automatically. **Save Text** (`Ctrl+Alt+S` while
+a project is open) exports the selected description as a numbered TXT file.
+
+Choose **File → Save Project As…** (`Ctrl+Shift+S`), select the destination
+parent directory, and enter a name for the copy. The app creates an independent
+project directory containing the recorded history, images, and exported stories,
+renames copied files using the new project name, and switches to the copy.
+
+![File menu showing Save Project, Save Project As and Save Text](../images/image-to-text-project-menu.png)
+
+Use **Open Project…** to reopen its directory and continue working. Missing
+description text files from older projects are restored automatically from the
+saved history. **Save Project** also restores missing text files. The saved
+vision model, token limit, and instructions are restored when available. The whole
+project directory is portable and contains the manifest, archived images, and
+exported stories. Use **Close Project** to return to the standalone workflow.
+If project archiving fails after a successful description, **Save Project** or **Save Text** retries
+the local archive using the current result without making another Venice request.
+
+### Save custom prompts
+
+1. Enter the instructions you want to reuse.
+2. Click **Save Prompt…** beside the instructions or choose **File → Save Prompt…**.
+3. Enter a recognizable name and click **OK**. The prompt is stored locally in
+   your application preferences and is available in the prompt dropdown after restarting.
+4. Choose a saved prompt from the dropdown to load its complete text into **Instructions**.
+   You can edit it before describing an image. Choose **Default instructions** to restore the built-in prompt.
+
+To update a saved prompt, edit its instructions, click **Save Prompt…**, and
+confirm replacement of the existing name. Enter a different name to save a
+separate prompt. To remove a saved prompt, select it, click **Delete…**, and
+confirm. Its current text remains in the instructions editor until you edit it
+or choose another prompt.
+
+### Description font
+
+Choose **Settings → Description Font…**, select a font family and point size,
+and click **OK**. The description text in both **Describe** and **Project History**
+uses the selected font immediately. The preference is remembered across restarts.
+
+![Description Font dialog with font family and size controls](../images/image-to-text-description-font.png)
+
+### Open and save locations
+
+**Open Image…** remembers the directory of the last source image you successfully
+opened. While an image is loaded, opening the file picker again selects that
+image in the list if it is still in the source directory. After a project moves
+the image, the picker returns to the remembered source directory. After
+restarting the app, the picker opens in the remembered source directory.
+
+![Open Image dialog with the loaded cedar-lake-poster.png selected](../images/image-to-text-open-dialog.png)
+
+Outside a project, **Save Text…** initially suggests a `.txt` file beside the source image. After
+you save a description, subsequent saves suggest the current image's name in
+the last successful export directory, even after restarting the app. You can
+choose a different directory whenever you save. Canceling or encountering a
+file error keeps your previous directory preference.
+
+![Save Description dialog returning to the descriptions directory and suggesting forest-trail.txt](../images/image-to-text-save-dialog.png)
+
+### Cost and billing
 
 The USD estimate uses current model rates, approximate text and image tokens,
 and the full completion token limit. Image token counts depend on the model,

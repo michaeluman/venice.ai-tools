@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, Qt, QSettings, QThread, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QActionGroup, QDesktopServices, QFont, QImageReader, QPixmap
+from PySide6.QtGui import QDesktopServices, QFont, QImageReader, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -23,7 +23,8 @@ from modules.image_edit import EditImage, EditModel
 from modules.music_video import OperationCancelled, TITLE_CAPTION_POSITIONS, parse_srt, validate_cues
 from modules.project_wizard import read_lyrics_file
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_theme import theme_palette
+from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_theme import add_theme_menu
 from modules.slideshow_project import (
     ASPECT_RATIOS, DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, FPS, PROJECT_SUFFIX, TRANSITIONS,
     Slide, SlideshowProject, TextImageModel, fetch_image_models, generate_still,
@@ -74,7 +75,7 @@ class ImagePreview(QLabel):
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(220, 160)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.setStyleSheet("background: #202124; color: #d1d5db; border: 1px solid #666;")
+        self.setStyleSheet("background: palette(base); color: palette(text); border: 1px solid palette(mid);")
         self.setWordWrap(True)
 
     def set_path(self, path):
@@ -176,7 +177,7 @@ class SlideshowWindow(QMainWindow):
         self.characters = []
         self.updating = False
         self._build_ui()
-        self.set_theme(self.preferences.value("appearance/theme", "light", type=str))
+        self._apply_theme = add_theme_menu(self, self.preferences, default="light")
         fit_window_to_available_screen(self, center=True)
         self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
@@ -220,7 +221,7 @@ class SlideshowWindow(QMainWindow):
         self.cancel_button = button("Cancel Operation", self._cancel)
         self.cancel_button.setEnabled(False)
         layout.addWidget(self.cancel_button)
-        menu = self.menuBar().addMenu("File")
+        menu = self.menuBar().addMenu("&File")
         self.file_actions = []
         for label, callback, shortcut in (("New Project", self._new_project, "Ctrl+N"),
                                           ("Open Project…", self._choose_project, "Ctrl+O"),
@@ -228,31 +229,15 @@ class SlideshowWindow(QMainWindow):
             action = menu.addAction(label, callback)
             action.setShortcut(shortcut)
             self.file_actions.append(action)
-        menu.addSeparator()
-        menu.addAction("Quit", self.close, "Ctrl+Q")
+        add_quit_action(self, menu)
         settings_menu = self.menuBar().addMenu("Settings")
         self.key_action = settings_menu.addAction("Venice API Key…", self._change_key)
-        theme_menu = settings_menu.addMenu("Theme")
-        theme_group = QActionGroup(self)
-        theme_group.setExclusive(True)
-        self.theme_actions = {}
-        for theme in ("light", "dark"):
-            action = theme_menu.addAction(theme.title())
-            action.setCheckable(True)
-            theme_group.addAction(action)
-            action.triggered.connect(lambda _checked, value=theme: self.set_theme(value))
-            self.theme_actions[theme] = action
+        add_about_menu(self, "Venice AI Music Slideshow",
+                       "Turn soundtracks and still images into music videos with transitions, titles and timed lyrics.")
 
     def set_theme(self, theme):
         """Apply and remember the selected application theme."""
-        if theme not in self.theme_actions:
-            theme = "light"
-        app = QApplication.instance()
-        app.setStyle("Fusion")
-        app.setPalette(theme_palette(theme))
-        self.theme_actions[theme].setChecked(True)
-        self.preferences.setValue("appearance/theme", theme)
-        self.preferences.sync()
+        self._apply_theme(theme)
 
     def _project_page(self):
         form = QFormLayout()

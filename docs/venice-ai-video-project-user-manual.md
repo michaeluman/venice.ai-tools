@@ -44,6 +44,9 @@ Open **Venice AI Video Project Builder** from the applications menu or run:
 venice-ai-video-project
 ```
 
+After opening the editor, use the File menu to create, open or save a project,
+or quit. The Help menu contains the program's About dialog.
+
 To open a saved project directly, pass its JSON filename to the application:
 
 ```bash

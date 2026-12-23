@@ -9,7 +9,6 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSignalBlocker, Qt, Signal, Slot
-from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit,
@@ -20,7 +19,8 @@ from modules.character_editor import VIEWS, character_project_paths, generate_ch
 from modules.image_edit import EditImage, EditModel
 from modules.image_edit_gui import IMAGE_FILTER, ImageEditorWindow, ImagePreview, RequestWorker
 from modules.qt_window import fit_window_to_available_screen
-from modules.qt_theme import theme_palette
+from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_theme import add_theme_menu
 from modules.slideshow_project import DEFAULT_REFERENCE_MODEL, DEFAULT_TEXT_MODEL, TextImageModel, fetch_image_models
 from modules.tts import get_venice_api_key
 from modules.video_project import CHARACTERS_PATH, Character, load_characters, project_slug, update_character
@@ -30,7 +30,7 @@ class CharacterViewEditor(ImageEditorWindow):
     """Reuse the Image Editor's complete revision workflow for one character view."""
 
     def __init__(self, parent, view, path, api_key, model, on_accept):
-        super().__init__()
+        super().__init__(theme_settings=parent.preferences, on_theme_change=parent.set_theme)
         self.setParent(parent, Qt.Window)
         self.setWindowModality(Qt.WindowModal)
         self.setAttribute(Qt.WA_DeleteOnClose)
@@ -40,7 +40,10 @@ class CharacterViewEditor(ImageEditorWindow):
         self.model_combo.clear()
         self.model_combo.addItem(model.model_id, model)
         self.open_button.hide()
+        self.open_action.setVisible(False)
+        self.open_action.setShortcut("")
         self.save_button.setText("Use This View")
+        self.save_action.setText("Use This View")
         self.load_image(path)
 
     def save_image(self):
@@ -76,7 +79,7 @@ class CharacterEditorWindow(QMainWindow):
         self.failed_staging = False
         self.view_editor = None
         self._build_ui()
-        self.set_theme(self.preferences.value("appearance/theme", "light", str))
+        self._apply_theme = add_theme_menu(self, self.preferences, default="light")
         fit_window_to_available_screen(self, center=True)
         self.generated_view.connect(self._received_view)
         if project_file:
@@ -85,17 +88,13 @@ class CharacterEditorWindow(QMainWindow):
             self._load_library()
 
     def _build_ui(self):
-        settings_menu = self.menuBar().addMenu("Settings")
-        theme_menu = settings_menu.addMenu("Theme")
-        theme_group = QActionGroup(self)
-        theme_group.setExclusive(True)
-        self.theme_actions = {}
-        for theme in ("light", "dark"):
-            action = theme_menu.addAction(theme.title())
-            action.setCheckable(True)
-            theme_group.addAction(action)
-            action.triggered.connect(lambda _checked, value=theme: self.set_theme(value))
-            self.theme_actions[theme] = action
+        file_menu = self.menuBar().addMenu("&File")
+        self.new_action = file_menu.addAction("New Character…", self._new_character, "Ctrl+N")
+        self.open_action = file_menu.addAction("Open Project…", self._open_project, "Ctrl+O")
+        self.save_action = file_menu.addAction("Save Character", self._save, "Ctrl+S")
+        add_quit_action(self, file_menu)
+        add_about_menu(self, "Venice AI Character Editor",
+                       "Create, edit and manage reusable character reference images in global and project libraries.")
         self.library_combo = QComboBox()
         self.library_combo.addItem("Global Library", "global")
         self.library_combo.currentIndexChanged.connect(self._switch_library)
@@ -234,14 +233,7 @@ class CharacterEditorWindow(QMainWindow):
 
     def set_theme(self, theme):
         """Apply the shared light or dark application palette and remember the choice."""
-        if theme not in self.theme_actions:
-            theme = "light"
-        app = QApplication.instance()
-        app.setStyle("Fusion")
-        app.setPalette(theme_palette(theme))
-        self.theme_actions[theme].setChecked(True)
-        self.preferences.setValue("appearance/theme", theme)
-        self.preferences.sync()
+        self._apply_theme(theme)
 
     @property
     def library_path(self):
@@ -583,13 +575,14 @@ class CharacterEditorWindow(QMainWindow):
         ready = self.worker is None and self.view_editor is None
         active = ready and self.draft_active
         for widget in (self.library_combo, self.project_button, self.character_list, self.new_button, self.reload_button,
-                       self.api_key_edit, self.text_model, self.edit_model, self.aspect):
+                       self.new_action, self.open_action, self.api_key_edit, self.text_model, self.edit_model, self.aspect):
             widget.setEnabled(ready)
         for widget in (self.name_edit, self.description_edit, self.prompt_edit):
             widget.setEnabled(active)
         self.delete_button.setEnabled(active and self.original is not None)
         self.copy_button.setEnabled(active and self.original is not None and self.project_paths is not None)
         self.save_button.setEnabled(active and bool(self.name_edit.text().strip()))
+        self.save_action.setEnabled(self.save_button.isEnabled())
         has_key = bool(self.api_key_edit.text().strip())
         self.refresh_models_button.setEnabled(ready and has_key)
         can_generate_from_text = (active and has_key and bool(self.name_edit.text().strip())

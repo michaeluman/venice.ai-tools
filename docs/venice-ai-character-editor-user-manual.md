@@ -18,6 +18,11 @@ Follow the [suite installation guide](../README.md#installation), then open
 venice-ai-character-editor
 ```
 
+Use the File menu to create a character, open a project library, save the
+character, or quit. Create the project itself in its corresponding video,
+slideshow, or Suno music project application. The Help menu provides an About
+dialog for the Character Editor.
+
 To open a particular project's character library directly, supply its project JSON.
 
 ```bash
@@ -32,7 +37,7 @@ within the music project. The video and slideshow builders provide a
 The editor accepts `VENICE_API_KEY` from the environment, the supported local
 `.env` or `venice.env` files, or the masked **API key** field. An API key is
 required for generation and prompt-driven editing. Local library management,
-image imports and previews work without one. Choose **Settings → Theme → Light**
+image imports and previews work without one. Choose **File → Theme → Light**
 or **Dark** to change the appearance. Your preference is remembered and also
 applies to the integrated Image Editor window.
 

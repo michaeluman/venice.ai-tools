@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 
 from modules.image_edit import DEFAULT_MODEL, EditImage, EditModel, EditSession, edit_image, fetch_edit_models
 from modules.qt_window import fit_window_to_available_screen
+from modules.qt_menus import add_about_menu, add_quit_action
+from modules.qt_theme import add_theme_menu
 from modules.tts import get_venice_api_key
 
 
@@ -50,7 +52,7 @@ class ImagePreview(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setMinimumSize(150, 200)
-        self.setStyleSheet("background: #292929; color: #ddd; border-radius: 3px;")
+        self.setStyleSheet("background: palette(base); color: palette(text); border-radius: 3px;")
 
     def set_image(self, image):
         """Load a revision, honoring EXIF orientation for the on-screen preview."""
@@ -83,10 +85,16 @@ class ImagePreview(QLabel):
 class ImageEditorWindow(QMainWindow):
     """Provide an editing session with side-by-side previews and revision history."""
 
-    def __init__(self):
+    def __init__(self, *, theme_settings=None, on_theme_change=None):
         super().__init__()
         self.setWindowTitle("Venice AI Image Editor")
         self.resize(1180, 800)
+        file_menu = self.menuBar().addMenu("&File")
+        self.open_action = file_menu.addAction("Open Image…", self.open_image, "Ctrl+O")
+        self.save_action = file_menu.addAction("Save Image…", self.save_image, "Ctrl+S")
+        add_quit_action(self, file_menu)
+        add_about_menu(self, "Venice AI Image Editor",
+                       "Compare and iteratively edit images with Venice image models and export revisions.")
         self.settings = QSettings("VeniceAI", "ImageEditor")
         self.session = None
         self.source_path = None
@@ -216,6 +224,8 @@ class ImageEditorWindow(QMainWindow):
         self.prompt_edit.textChanged.connect(self.update_controls)
         self.apply_button.clicked.connect(self.apply_edit)
 
+        add_theme_menu(self, theme_settings if theme_settings is not None else self.settings,
+                       default="light", on_change=on_theme_change)
         geometry = self.settings.value("window/geometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -293,7 +303,8 @@ class ImageEditorWindow(QMainWindow):
         model = self.selected_model()
         prompt_length = len(self.prompt_edit.toPlainText().strip())
         self.prompt_count.setText(f"{prompt_length:,} / {model.prompt_limit:,} characters")
-        for widget in (self.api_key_edit, self.model_combo, self.enhance_check, self.open_button, self.prompt_edit):
+        for widget in (self.api_key_edit, self.model_combo, self.enhance_check, self.open_button,
+                       self.open_action, self.prompt_edit):
             widget.setEnabled(ready)
         self.refresh_button.setEnabled(ready and has_key)
         self.resolution_combo.setEnabled(ready and bool(model.resolutions))
@@ -303,6 +314,7 @@ class ImageEditorWindow(QMainWindow):
         self.history_list.setEnabled(ready and has_image)
         self.compare_combo.setEnabled(has_image)
         self.save_button.setEnabled(ready and has_image)
+        self.save_action.setEnabled(ready and has_image)
         self.undo_button.setEnabled(ready and has_image and self.session.current.parent is not None)
         self.redo_button.setEnabled(ready and has_image and self.session.can_redo)
         self.reset_button.setEnabled(ready and has_image and self.session.current_index != 0)
