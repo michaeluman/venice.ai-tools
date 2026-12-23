@@ -84,15 +84,20 @@ commands in your existing terminal, run the shell command printed by the install
 
 Find the graphical tools by name in your applications menu. Each entry has
 a Venice or Suno icon. If your desktop has a configured Desktop folder, the
-installer also places shortcuts there. Some desktops require you to
-right-click a shortcut and select **Allow Launching** before its first use.
+installer also places executable shortcuts there and marks them trusted when
+the desktop supports GIO metadata, including Ubuntu's GNOME desktop. The
+installer refreshes the application menu database when the utility is available.
+If your desktop still requests approval, right-click a shortcut and select
+**Allow Launching** before its first use.
 Configure your Venice key or Suno authorization using the instructions below
 or in the application.
 
 To supply the destination directly, run
 `python3 install.py --destination "$HOME/Applications/Venice AI Tools"`.
-To update, close the applications, update your checkout, and rerun the installer
-with the same destination.
+To update, update your checkout and rerun the installer with the same
+destination. Open applications keep their existing Python environment during
+the upgrade, and new launches use the updated release. The installer reclaims
+unused older releases on a subsequent installation or upgrade.
 
 ### Run from a source checkout
 

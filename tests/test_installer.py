@@ -30,6 +30,26 @@ class InstallerTests(unittest.TestCase):
         self.data = self.home / "data"
         self.env = dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.config),
                         XDG_DATA_HOME=str(self.data), PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX="1")
+        desktop_tools = self.root / "desktop-tools"
+        desktop_tools.mkdir()
+        self.desktop_log = self.root / "desktop-utilities.jsonl"
+        self.env["PATH"] = str(desktop_tools) + os.pathsep + self.env.get("PATH", os.defpath)
+        self.env["VENICE_TEST_DESKTOP_LOG"] = str(self.desktop_log)
+        for tool in ("gio", "update-desktop-database"):
+            executable = desktop_tools / tool
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "name = Path(sys.argv[0]).name\n"
+                "if name == 'gio':\n"
+                "    assert os.access(sys.argv[4], os.X_OK)\n"
+                "with open(os.environ['VENICE_TEST_DESKTOP_LOG'], 'a') as log:\n"
+                "    log.write(json.dumps([name, *sys.argv[1:]]) + '\\n')\n"
+                "if name == 'gio' and os.environ.get('VENICE_TEST_GIO_FAIL') == '1':\n"
+                "    sys.exit(1)\n"
+            )
+            executable.chmod(0o755)
         self.dest = self.home / "Venice & Suno's $Apps"
         self.source = self.root / "source"
         (self.source / "modules").mkdir(parents=True)
@@ -81,6 +101,13 @@ class InstallerTests(unittest.TestCase):
             self.assertTrue(os.access(shortcut, os.X_OK))
             icon = next(line[5:] for line in entry.read_text().splitlines() if line.startswith("Icon="))
             self.assertTrue(Path(icon).is_file())
+        desktop_calls = [
+            ["gio", "set", "-t", "string", str(self.desktop / f"io.github.muman613.{command}.desktop"),
+             "metadata::trusted", "true"]
+            for command in install.APPLICATIONS
+        ] + [["update-desktop-database", str(entries)]]
+        self.assertEqual([json.loads(line) for line in self.desktop_log.read_text().splitlines()],
+                         desktop_calls)
 
         self.requirements.write_text("venice-installer-missing-test-package==1\n")
         failed = self._run_installer("--destination", str(self.dest), check=False)
@@ -102,6 +129,8 @@ class InstallerTests(unittest.TestCase):
         self._run_installer("--destination", str(self.dest))
         self.assertFalse(release.exists())
         self.assertEqual((current / "app/venice-ai-tts.log").read_text(), "earlier session\n")
+        self.assertEqual([json.loads(line) for line in self.desktop_log.read_text().splitlines()],
+                         desktop_calls * 2)
         for profile in (bashrc, login):
             self.assertTrue(profile.read_text().startswith(original_profile))
             self.assertEqual(profile.read_text().count("# Venice.ai Tools"), 1)
@@ -128,3 +157,62 @@ class InstallerTests(unittest.TestCase):
             filename = f"io.github.muman613.{command}.desktop"
             self.assertTrue((self.data / "applications" / filename).is_file())
             self.assertTrue(os.access(self.desktop / filename, os.X_OK))
+
+    def test_unavailable_desktop_trust_keeps_launchers_installed(self):
+        """Keep executable shortcuts and menu entries when GIO metadata is unavailable."""
+        self.env["VENICE_TEST_GIO_FAIL"] = "1"
+        result = self._run_installer("--destination", str(self.dest))
+        self.assertIn("Allow Launching", result.stderr)
+        for command in install.APPLICATIONS:
+            filename = f"io.github.muman613.{command}.desktop"
+            self.assertTrue(os.access(self.desktop / filename, os.X_OK))
+            self.assertTrue((self.data / "applications" / filename).is_file())
+        calls = [json.loads(line) for line in self.desktop_log.read_text().splitlines()]
+        self.assertEqual(calls[-1], ["update-desktop-database", str(self.data / "applications")])
+
+    def test_upgrade_keeps_python_environment_for_running_applications(self):
+        """Keep both current and legacy launchers usable during an upgrade until they exit."""
+        import fcntl
+
+        command = "venice-ai-audio-post-processing"
+        (self.source / f"{command}.py").write_text(
+            "import subprocess, sys\n"
+            "print('ready', flush=True)\n"
+            "for line in sys.stdin:\n"
+            "    if line.strip() == 'check':\n"
+            "        subprocess.run([sys.executable, '-c', \"print('child-ok')\"], check=True)\n"
+        )
+        self._run_installer("--destination", str(self.dest))
+        current = self.dest / "current"
+        release = current.resolve()
+        # An immediately preceding installer may have launched Python without a release lock.
+        legacy = self.dest / "release-legacy"
+        legacy.symlink_to(release.name, target_is_directory=True)
+        options = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=self.env)
+        with subprocess.Popen([str(current / "bin" / command)], **options) as locked, \
+                subprocess.Popen([str(legacy / "venv/bin/python"), str(legacy / "app" / f"{command}.py")],
+                                 **options) as running:
+            self.assertEqual(locked.stdout.readline().strip(), "ready")
+            self.assertEqual(running.stdout.readline().strip(), "ready")
+            if shutil.which("flock"):
+                with (release / install.MARKER).open("rb") as marker:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            self._run_installer("--destination", str(self.dest))
+            self.assertNotEqual(current.resolve(), release)
+            for process in (locked, running):
+                process.stdin.write("check\n")
+                process.stdin.flush()
+                self.assertEqual(process.stdout.readline().strip(), "child-ok")
+
+            locked.stdin.close()
+            locked.wait(timeout=10)
+            install._remove_unused_releases(self.dest, current.resolve())
+            self.assertTrue(release.is_dir())
+            running.stdin.write("check\n")
+            running.stdin.flush()
+            self.assertEqual(running.stdout.readline().strip(), "child-ok")
+
+        self._run_installer("--destination", str(self.dest))
+        self.assertFalse(release.exists())
