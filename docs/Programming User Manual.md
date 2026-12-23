@@ -24,7 +24,9 @@ Programmer reference for the shared Python modules
 - [16. Qt themes](#16-qt-themes)
 - [17. Integration, testing and maintenance](#17-integration-testing-and-maintenance)
 - [18. Audio post-processing](#18-audio-post-processing)
-- [19. Image to Text](#19-image-to-text)
+- [19. Non-linear video editing](#19-non-linear-video-editing)
+- [20. Production projects](#20-production-projects)
+- [21. Image to Text](#21-image-to-text)
 
 ## 1. Development environment
 
@@ -93,6 +95,8 @@ The top-level Python scripts provide user interfaces and coordinate operations. 
 | Video Project Builder | [venice-ai-video-project.py](../venice-ai-video-project.py) | `video_project`, `music_video`, `project_wizard`, `title_preview`, `venice_pricing`. The script loads the Video Generator to reuse its video models and generation worker. |
 | Music Slideshow | [venice-ai-slideshow-project.py](../venice-ai-slideshow-project.py) | `slideshow_project`, `image_edit`, `music_video`, `video_project`, `project_wizard`, `title_preview`, `tts`, `qt_theme`. |
 | Suno Library CLI | [suno-library.py](../suno-library.py) | `suno_mcp`, SQLite, CSV, JSON. |
+| Production Project | [venice-ai-production.py](../venice-ai-production.py) | `production_project`, `production_project_gui`, `suno_music_project`, `audio_post_processing`, `video_editor`. |
+| Non-linear Video Editor | [venice-ai-nlve.py](../venice-ai-nlve.py) | `video_editor`, `video_editor_preview`, `video_editor_gui`, `music_video`, `qt_theme`, `qt_window`. |
 | Suno Music Project | [suno-ai-music-project.py](../suno-ai-music-project.py) | `suno_mcp`, `suno_music_project`, `venice_songwriting`, `tts`, `qt_theme`. |
 | Audio Post-Processing | [venice-ai-audio-post-processing.py](../venice-ai-audio-post-processing.py) | `audio_post_processing`, `audio_timeline`, `audio_timeline_gui`, `audio_post_processing_gui`, `music_video`, `qt_theme`. |
 | Classic Video Generator | [venice-ai-video-classic.py](../venice-ai-video-classic.py) | Contains its fixed-length video workflow and worker in the script. |
@@ -884,6 +888,17 @@ The caller uses this mapping with `organize_project_document()`. Accepting the d
 | `selection()` | Returns `(model_id, option, duration)`. The option can be `None` if live metadata is missing. |
 | `_set_durations(preferred=None)` | Rebuilds duration choices from the selected model. |
 
+### TitleImageOptions (QComboBox)
+
+`TitleImageOptions()` contains the text-to-image model selector for generated still title cards.
+
+| Method | Behavior |
+| --- | --- |
+| `set_models(models, model_id=None)` | Refreshes the selector from `TextImageModel` objects, preserving the selected or saved ID. Defaults to `venice-sd35` for legacy projects. |
+| `selection()` | Returns `(model_id, option)`. A saved model missing from the current catalog has a `None` option until it becomes available. |
+
+The Video Project Builder persists the still title model as `music_video.title_image_model` in its project document. `project_image_request(paths, prefix, prompt, aspect_ratio, *, image_model=None)` builds the generation request and its hashed cache path. With a selected title model, it respects that model's framing constraints, default resolution and quality. The default SD3.5 request retains its established cache key. Opening-frame generation continues to use the project image default.
+
 ### NewProjectWizard (QWizard)
 
 `NewProjectWizard(parent, parent_folder, default_model, create_project)` builds pages for project location, overall style, rendering and media. The callback accepts `(paths, project_file, data, organize_assets)`.
@@ -892,7 +907,8 @@ Model options are expected to supply `model_id`, `label`, `resolutions`, `aspect
 
 | Method or signal | Behavior |
 | --- | --- |
-| `set_models(models, message="")` | Updates model options, keeps compatible renderer choices, refreshes title model choices and displays the catalog status. |
+| `set_models(models, message="")` | Updates video model options, keeps compatible renderer choices, refreshes video-title choices and displays the catalog status. |
+| `set_image_models(models)` | Refreshes the title-image model dropdown with the live text-to-image catalog. |
 | `set_loading(loading)` | Reflects an active model request and prevents finishing the renderer page during discovery. |
 | `validateCurrentPage()` | Validates the current wizard page. On the last page, assembles project data and invokes the callback after validation and any required file-organization approval. |
 | `refresh_requested()` | Signal requesting the host application's model refresh. |
@@ -1058,7 +1074,9 @@ The slideshow module manages soundtrack-driven presentations in which every slid
 | `plan_slides(seconds, interval)` | Returns the list of `Slide` objects covering the soundtrack duration at the desired interval. Shortens the last slide to fit. |
 | `timeline_frames(slides, seconds)` | Returns a list of frame counts totaling the soundtrack length rounded up to whole frames. The last slide is extended or shortened as needed. |
 | `frame_size(settings, image=False)` | Returns `(width, height)` for the selected canvas. For image generation it accepts positive integer aspect ratios and uses a 1,024-pixel long edge rounded to multiples of 64. Video dimensions follow the configured resolution and aspect ratio. |
+| `fetch_text_image_models(api_key, *, timeout=30)` | Discovers the live text-to-image catalog, returning `TextImageModel` objects with constraints and pricing. |
 | `fetch_image_models(api_key)` | Discovers text-to-image models and edit models, returning `(text_models, edit_models)` lists. |
+| `text_image_payload(settings, prompt, model)` | Builds the text-to-image request with the selected model's sizing fields. Used by still generation and video-project title requests. |
 | `slide_inputs(project, slide, characters)` | Returns `(prompt, references)` using overall style, selected character descriptions resolved by selection key, and ordered, deduplicated paths to single images or combined reference sheets. Validates reference mode and nonempty instructions. |
 | `image_plan(project, slide, characters)` | Returns `(destination, prompt, references)`. For a manual image it returns the existing path, empty prompt and empty reference list. Generated stills use a signature-based filename for cache reuse. |
 | `title_plan(project)` | Returns the equivalent plan for the existing or generated title still, or `None` when the title is disabled. |
@@ -1084,7 +1102,6 @@ For projects without a `transition` setting, `"fade_in_out"` is the default, ret
 | --- | --- |
 | `_atomic_text(path, text)` | Publishes sidecar text atomically. |
 | `_image_signature(project, prompt, references, identity, revision)` | Hashes generation inputs for cache identity. |
-| `_text_payload(settings, prompt, model)` | Chooses model-appropriate sizing fields and produces the text-image request. |
 | `_render_still(ffmpeg, image, output, frames, size, fade, cancel, caption_filter="", *, transition="fade_in_out", next_image=None, next_frames=0)` | Encodes a still for its exact frame count and, for `xfade` effects, blends into the supplied next image before the scheduled boundary. |
 
 ### Example — plan a soundtrack-length slideshow
@@ -1203,7 +1220,25 @@ python -m modules.suno_mcp
 python -m modules.suno_mcp --no-browser
 ```
 
-The read-only Suno Library CLI (`suno-library.py`) also uses `connect_suno(manual=args.no_browser)` without supplying an alternate browser or token storage. It discovers tool schemas and calls only `library-list`, `library-search`, or `audio-retrieve`. The `SunoClient.songs()` method enumerates cursor pages and deduplicates track IDs; `detail()` retrieves a single track. The CLI stores its local catalog separately from the shared OAuth credential file. See the [Suno Library CLI manual](suno-library-user-manual.md).
+The Suno Library CLI (`suno-library.py`) also uses `connect_suno(manual=args.no_browser)` with the shared browser preference and token storage. It discovers tool schemas and calls `library-list`, `library-search`, `audio-retrieve`, and `audio-download`. The `SunoClient.songs()` method enumerates cursor pages and deduplicates track IDs. The `detail()` method retrieves a single track. The CLI stores its local catalog and audio files separately from the shared OAuth credential file.
+
+| Library CLI API | Behavior |
+| --- | --- |
+| `format_track_duration(track)` | Formats duration metadata in seconds as `MM:SS` for table output, truncating fractional seconds. Returns `--:--` when no valid duration is present. JSON and CSV exports retain the underlying metadata values. |
+| `response_json(result, *, download=False)` | Parses structured or JSON-text results. With `download=True`, returns credit requirements and preparation states even when the MCP result flags them as errors. |
+| `download_state(response)` | Classifies the response as `available` (valid HTTPS URL), `requires_credit`, `processing`, or `unavailable`. |
+| `await SunoClient.download_offer(track_id, audio_format, *, approve=None, wait=False)` | Requests an MP3 or WAV offer. If the response requires a credit, the optional synchronous `approve()` callback must return true before the CLI sends `confirm=True`. With `wait=True`, retries processing states at two-second intervals without repeating confirmation. Returns the resulting response dictionary. |
+| `matching_tracks(tracks, title)` | Prefers exact title matches and sorts by creation time and UUID for consistent numbered selections. |
+| `export_tracks(tracks, fmt, path, *, numbered=False)` | Writes table, JSON or CSV output. With `numbered=True`, table rows also display their one-based index. |
+| `select_track(tracks, title, *, version=None)` | Selects a unique result or a one-based index from `matching_tracks()`. Lists numbered matching UUIDs for ambiguous or invalid selections. |
+| `await resolve_track(client, track, page_size, *, version=None)` | Retrieves a UUID directly or selects a title search result, optionally by its numbered index. Raises `UserError` for ambiguous or missing tracks. |
+| `audio_path(directory, track_id, audio_format, *, title=None, version=None)` | Builds a `Path` with the full canonical track UUID and extension. When supplied, the sanitized title and version number appear in the filename. |
+| `existing_audio_path(directory, track_id, audio_format)` | Returns a valid saved UUID-only or title-based audio file for the track, or `None`. |
+| `approve_download(title, audio_format, free_only)` | Returns true for an explicit interactive `y` or `yes` response. Returns false in free-only mode, when standard input is noninteractive, or when the user declines. |
+| `await audio_command(client, args)` | Checks download credit eligibility or downloads requested formats. Reuses `valid_audio_file()` and `fetch_audio()` from `modules.suno_music_project` and saves track metadata to the local catalog for playback. |
+| `play_local(args)` | Resolves a local UUID or cached title and plays a valid saved file with `ffplay`. Prefers MP3 by default and accepts an explicit MP3 or WAV format. |
+
+The `versions` command displays numbered title matches. Both `check-download` and `download` accept `--version N` to select one of those matches. The `check-download` command omits the approval callback so checking eligibility consumes no download credit. The `download` command accepts `--format mp3`, `wav`, or `both`, and `--free-only` skips credit-required tracks. By default audio is saved in `audio/` under `DEFAULT_STATE` (or the configured `--state-dir`). New filenames include the title and UUID, with an optional version label. Existing audio is found by UUID, including legacy filenames. The `--directory` option overrides the audio directory for download and playback. See the [Suno Library CLI manual](suno-library-user-manual.md).
 
 The user responds to Suno's authorization and consent screen when required. Keep the MCP session inside the async context manager. The GUI application uses cancellation events and background workers to manage account connectivity. See the [Suno OAuth setup guide](suno-oauth-setup.md) for additional setup details.
 
@@ -1238,6 +1273,10 @@ Each generation record contains a sequential number, creation/update times, stat
 
 `_export_lyrics()` is the internal method maintaining the latest draft's lyric export and generation-specific numbered lyrics. The project preserves unrelated or externally edited lyric files with distinct filenames.
 
+`MusicProject.read(file) -> MusicProject` parses the versioned manifest
+without creating media directories or exporting lyrics. `MusicProject.load(file)`
+also restores directories and updates lyric exports as before.
+
 ### Draft and MCP helpers
 
 | Signature | Behavior |
@@ -1249,6 +1288,7 @@ Each generation record contains a sequential number, creation/update times, stat
 | `await call_suno(session, name, arguments=None)` | Calls a named MCP tool with arguments and returns decoded data through `result_data()`. |
 | `await account_models(cancel=None)` | Connects to the account, calls the usage tool and returns its allowed model labels. |
 | `valid_audio_file(path, format)` | Checks the MP3 or RIFF/RF64 WAV file signature and returns a boolean. |
+| `await request_audio_download(session, clip_id, format, title, cancel, approve)` | Returns a signed Suno download URL or `None` when the user declines a required download credit. |
 | `await fetch_audio(url, destination, format, cancel)` | Streams an HTTPS download to a temporary file, checks cancellation and the audio signature, then atomically installs the completed audio. The destination must be a `Path` whose parent exists. |
 | `await run_generation(project, record, cancel, approve, progress)` | Submits or resumes a saved request, waits for the returned clips and downloads requested audio formats. Updates the project at each stage. |
 
@@ -1273,6 +1313,27 @@ A resumed request with stored clip IDs continues retrieving those clips. A submi
 | `_check_cancel(cancel)`, `await _wait(cancel, seconds)` | Coordinate cancellation checks and pauses between service requests. |
 | `await _download(session, project, record, index, clip, format, cancel, approve, progress)` | Handles per-take format requests, optional credit approval, download reuse and persisted output state. |
 | `_write_lyrics_export(directory, filename, text, saved_path=None, previous_digest=None)` | Publishes lyric exports while preserving unrelated files and uses the prior content digest to identify an owned previous export. |
+
+### Guitar-to-drums jobs
+
+Source file [modules/suno_guitar_drums.py](../modules/suno_guitar_drums.py).
+
+| Signature | Behavior |
+| --- | --- |
+| `import_guitar(project, source)` | Validates and copies a WAV into the project, then returns its saved job dictionary. |
+| `guitar_drum_paths(project, record)` | Returns the local job directory, guitar WAV, downloaded stem MP3 and aligned drum WAV as project-owned paths. |
+| `parse_alignment(guitar_times, drum_times)` | Parses matching comma-separated seconds into `(drum_seconds, guitar_seconds)` pairs. Both fields can be blank for automatic alignment. |
+| `match_downbeats(guitar, cover)` | Pairs downbeats from the Suno analysis responses and raises `AlignmentNeeded` when the grids cannot be paired. |
+| `render_aligned_drums(guitar, stem, output, pairs, cancel)` | Uses FFmpeg to stretch between anchors and pads or trims the stereo WAV to the guitar's exact frame count at its sample rate. |
+| `await run_guitar_drums(project, record, cancel, approve, progress, *, anchors=None)` | Runs or resumes a guitar-to-drums job with the same callbacks as `run_generation()`. Pass matching beat pairs for manual alignment or an empty list to use automatic alignment. The default reuses saved anchors when present. |
+
+The optional `guitar_drums` manifest array preserves compatibility with existing
+version-2 projects. Each entry stores its recording ID, display name, duration,
+style, Suno upload and generation IDs, request timestamps, anchors and status.
+The cover and stem requests have separate durable idempotency keys. A cached raw
+stem and manual anchors allow offline rendering. Inspect the job status after
+the coroutine returns. A `needs_alignment` result means a local stem is available
+but automatic alignment could not finish.
 
 ### Example — prepare a project and pending generation locally
 
@@ -1474,6 +1535,7 @@ The offscreen Qt platform allows GUI tests to run without a visible display. Med
 | [test_project_wizard.py](../tests/test_project_wizard.py) | Offscreen Qt project creation, opening and renderer/media settings. |
 | [test_qt_window.py](../tests/test_qt_window.py) | Oversized and off-screen geometry, centered startup placement and preservation of valid saved geometry. |
 | [test_slideshow_project.py](../tests/test_slideshow_project.py) | Slideshow timeline, project resources, cached stills and local rendering. |
+| [test_suno_guitar_drums.py](../tests/test_suno_guitar_drums.py) | Guitar import, resumable cover and stem extraction, credit approval, and WAV alignment with mocked Suno responses. |
 | [test_suno_music_project.py](../tests/test_suno_music_project.py) | Draft validation, music project persistence, lyrics export, songwriting and resumable Suno generation. |
 
 ### Example — mock an image-edit API request
@@ -1517,11 +1579,19 @@ the peak before conversion to a 24-bit WAV.
   four-stem `htdemucs` model estimates vocals, drums, bass and other; the six-stem
   `htdemucs_6s` model also estimates guitar and piano.
 - `SAMPLE_RATE` is 44100 Hz and `MAX_PEAK` is 0.95 of full scale.
+- `GRAPHIC_EQ_FREQUENCIES` defines the ten graphic EQ band centers in Hz
+  (31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000 and 16000).
+  `GRAPHIC_EQ_GAIN_LIMIT` is 18 dB in either direction.
 - `TrackSettings(gain=0, pan=0, mute=False, solo=False, noise_reduction=0,
-  low_eq=0, mid_eq=0, high_eq=0, highpass=0, lowpass=22050, compression=False)`
+  low_eq=0, mid_eq=0, high_eq=0, highpass=0, lowpass=22050, compression=False,
+  graphic_eq=(0,)*10, graphic_eq_bypass=False)`
   is an immutable, validated set of effects. Gain is −60 to +24 dB, pan is −100
   (left) to +100 (right), noise reduction is 0–30 dB, and EQ gains are −18 to
   +18 dB. Cutoffs are in Hz. High-pass 0 and low-pass 22050 bypass those filters.
+  `graphic_eq` contains ten integer gains in `GRAPHIC_EQ_FREQUENCIES` order.
+  JSON arrays are converted to tuples. Set `graphic_eq_bypass=True` to bypass
+  the ten peaking filters while retaining the gains. Absent graphic EQ fields
+  in older project files default to flat bands with bypass disabled.
 - `AudioTrack(name, path, settings=TrackSettings(), recording_id="original")` describes an immutable
   source track, with a `Path` pointing to the WAV and a recording association. Use
   `dataclasses.replace(track, settings=...)` to update controls.
@@ -1542,6 +1612,31 @@ the peak before conversion to a 24-bit WAV.
   associations, mixer settings and timeline history. `AudioProject.load(project_file)`
   accepts versions 1, 2 and 3, deriving the primary recording for old projects.
   Referenced audio files must exist within the project directory.
+
+### Graphic EQ presets
+
+[modules/audio_eq_presets.py](../modules/audio_eq_presets.py) defines
+`BUILTIN_EQ_PRESETS`, a mapping from preset names to ten integer gains in
+`GRAPHIC_EQ_FREQUENCIES` order. The names are Flat, Vocals, Drums, Bass,
+Guitar, Piano, Spoken Voice and Full Mix.
+
+`EQPresetLibrary(settings=None)` uses the Qt user settings namespace
+`VeniceAI/AudioPostProcessing` by default. An optional `QSettings` instance
+can provide an alternate preference store, for example in tests. Custom
+preset names are trimmed, case-insensitive and stored under individual
+`graphic_eq_presets/` keys, separate from project JSON.
+
+| Method | Behavior |
+| --- | --- |
+| `custom_presets()` | Returns a sorted mapping of custom names to validated immutable ten-band gain tuples. |
+| `save(name, gains, *, overwrite=False)` | Saves a named custom curve and returns its normalized display name. Raises `ValueError` for empty names, invalid gains, built-in names or unconfirmed replacement. |
+| `delete(name)` | Removes an existing custom preset. Raises `ValueError` for built-ins or missing custom names. |
+
+Preference access failures raise `OSError`. Applying a preset amounts to
+replacing `TrackSettings.graphic_eq` with its gain tuple. Projects persist the
+actual gain values and can be reopened without access to the original custom
+preset library. The Qt equalizer dropdown selects a matching curve when tracks
+change and sends preset updates through the live EQ change handler.
 
 ### Non-destructive timeline
 
@@ -1592,7 +1687,10 @@ range, sampling the PCM at fine zoom levels. Choose channel 0 (left), 1
 | `import_recordings(project, sources, position, cancel_event=None)` | Copies and imports a batch of audio files at an absolute 44.1 kHz timeline frame, saves atomically, and returns an updated project. Each import has a separate history operation. |
 | `separate_project(project, model, cancel_event=None, *, recording_id="original")` | Invokes local Demucs for the selected recording only, replaces its mixer lanes with the new stem set and returns a saved project. Other recording groups, history and matching mixer settings are retained. |
 | `active_tracks(tracks)` | Returns the tracks included in a mix. Solo restricts the mix to soloed tracks; mute takes precedence. |
-| `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, EQ, compression, gain and balance. |
+| `track_filters(settings)` | Returns the FFmpeg stereo filter chain, including resampling, optional frequency cutoffs, FFT denoising, three-band EQ, nonzero graphic EQ peaking filters (unless bypassed), compression, gain and balance. |
+| `graphic_eq_filters(settings, *, include_flat=False)` | Returns FFmpeg peaking filter argument strings. Include flat bands when constructing a live graph so every band can be adjusted. |
+| `after_graphic_eq_filters(settings)` | Returns FFmpeg filter expressions for compression, gain and stereo balance. |
+| `prepare_playback(project, parent, cancel_event=None, *, track=None, frame_range=None, enhancements=True)` | Creates a temporary `PlaybackAudio` containing disk-backed, stereo float PCM lanes. Preparatory filters and timeline edits are applied before the live graph. Pass a track for individual preview, or omit it for the audible mix. A frame range restricts the preview; false enhancements prepare a source reference. |
 | `render_mix(project, output, cancel_event=None, *, frame_range=None)` | Renders audible edited tracks and master gain to a peak-protected stereo 24-bit WAV at 44.1 kHz. An optional frame range limits the output to a selection. Returns the output `Path`. Requires at least one audible track. |
 | `render_track(track, output, cancel_event=None, *, project=None, frame_range=None, enhancements=True)` | Renders the individual track irrespective of mute or solo. Pass the project to include its timeline, and optionally a frame range to export a selection. Set enhancements to False for the source reference. Returns the output `Path`. |
 | `export_stems(project, parent, cancel_event=None)` | Creates a uniquely named folder under an existing parent and exports every track separately; returns the folder `Path`. |
@@ -1604,6 +1702,44 @@ the resulting WAV only after successful completion. Peak protection attenuates
 the complete render only if its sample peak exceeds 0.95. Cancel events raise
 `music_video.OperationCancelled`; failed extractions and stem exports remove
 their partial directories. Demucs first use may access its model repository.
+
+### Live preview and spectrum
+
+`PlaybackTrack(name, path, frames, settings)` describes prepared float PCM and
+its effect settings. `PlaybackAudio(directory, tracks, start, end,
+master_gain, enhancements)` contains the scratch directory, prepared lanes,
+playable frame interval and master gain. Its `frames` property returns the
+interval length. The caller owns the scratch directory until handing it to the
+player.
+
+[modules/audio_playback.py](../modules/audio_playback.py) uses PyAV 16 or later
+to construct continuous FFmpeg filter graphs. `PlaybackMixer(preview)` mixes
+the prepared lanes in float stereo. `read(start, count, *, loop=False)` reads and processes
+`count` frames starting at the absolute PCM frame `start`, wrapping at the preview
+interval when looping. `update_eq(name, settings)`
+changes a lane's peaking gains through FFmpeg runtime commands. `reset()` clears
+filter history at seeks or preview restarts while retaining the current gains.
+Live output uses block peak protection followed by a gradual gain recovery;
+exports retain full-render peak protection and source-side filter ordering.
+
+`AudioPreviewPlayer(parent=None)` owns playback and scratch files. It uses a
+small Qt `QAudioSink` buffer to apply the current EQ to successive blocks as they
+are queued. Call `load(preview)` to transfer ownership of a `PlaybackAudio`, then
+`play()`, `pause()`, `stop()`, `seek(position)` or `set_loop(loop)` for transport.
+`position` and `frames` are relative to the playable interval and measured in
+44.1 kHz frames. `playing` indicates active playback. `set_volume(volume)` adjusts
+the output device from 0 to 1 and `update_eq(name, settings)` forwards band changes.
+`clear()` releases the prepared preview and removes its scratch directory.
+`positionChanged(int)`, `playingChanged(bool)`, `samplesReady(object)` and
+`errorOccurred(str)` report playback progress, state, stereo PCM and failures.
+
+[modules/audio_spectrum_gui.py](../modules/audio_spectrum_gui.py) provides
+`spectrum_db(samples, sample_rate=SAMPLE_RATE)`, which accepts a stereo frame
+array and returns FFT frequency and combined stereo amplitude arrays in Hz and
+dBFS. `PlaybackSpectrum(parent=None)` displays an 8192-frame Hann-windowed FFT
+at up to 20 updates per second with a logarithmic frequency axis. Connect
+`samplesReady` to `append_samples(samples)` and call `reset()` at transport
+discontinuities to clear old samples.
 
 ### Example — remix an existing WAV
 
@@ -1619,7 +1755,8 @@ project = create_project("demo.wav", Path("."))
 project = separate_project(project, "htdemucs")
 vocals = project.tracks[0]
 project.tracks[0] = replace(vocals, settings=TrackSettings(
-    gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True
+    gain=3, noise_reduction=6, highpass=80, mid_eq=2, compression=True,
+    graphic_eq=(-3, -2, 0, 0, 0, 1, 2, 1, 0, 0),
 ))
 project.master_gain = -2
 project.timeline = project.timeline.append(
@@ -1641,7 +1778,10 @@ defines `AudioWorker(operation, parent=None)`, a QThread whose operation
 receives a cancel event. `succeeded(object)` returns the operation result and
 `failed(str)` reports errors; `cancel()` sets the event. The
 `AudioPostProcessingWindow()` coordinates recording imports and placement, per-recording
-stem extraction, waveform workers, mixer controls, timeline edits and QMediaPlayer.
+stem extraction, waveform workers, mixer controls, the graphic equalizer tab,
+timeline edits and `AudioPreviewPlayer`. Graphic EQ controls select the same
+mixer track, update its immutable `TrackSettings` through the normal mixer
+change handler and pass new band gains to the playing preview.
 The Project menu actions share the window's existing new, open and save handlers
 and their enabled states. Quit uses the window's normal close event. The Help
 menu opens the About dialog with the author credit.
@@ -1661,7 +1801,205 @@ covers the complete interactive workflow. The regression tests use synthetic
 WAV fixtures and mocked Demucs output, with actual FFmpeg filtering, mixing and
 export.
 
-## 19. Image to Text
+## 19. Non-linear video editing
+
+Source files [modules/video_editor.py](../modules/video_editor.py) and
+[modules/video_editor_gui.py](../modules/video_editor_gui.py).
+
+The headless editor module stores all clip positions and source intervals
+as integer frames at `FPS = 30`. `seconds_to_frames(seconds)` validates a
+nonnegative finite time and rounds it to the nearest frame. FFmpeg renders
+the picture in segments, then concatenates those segments, mixes audio
+at 48 kHz, and burns subtitles using the shared `music_video` helpers.
+There are no service calls.
+
+### Data model
+
+- `Asset(path, kind, frames=0, video_stream=None, audio_stream=None, channels=0, id=...)`
+  is a frozen record for a source file. `kind` is `"video"`, `"still"` or
+  `"audio"`. `frames` is the usable source length for timed media. Stream
+  indices refer to FFprobe stream indices. `name` is the source filename.
+  Use `probe_asset(path) -> Asset` to inspect and validate a local file.
+- `Track(kind, name, enabled=True, id=..., gain_db=0.0, balance=0.0)` is a
+  frozen lane record. Supported kinds are `"video"`, `"still"`, `"audio"`
+  and `"subtitle"`. Track order controls visual priority. Gain and stereo
+  balance apply to video and audio lanes (−60 to +12 dB, −100 to +100%).
+  `track_channel_gains(track)` returns the left/right linear multipliers.
+- `Clip(track_id, start, duration, asset_id="", source_in=0, text="", color="#171f30", effect="None", gain_db=0.0, use_audio=True, id=..., fade_in_frames=0, fade_out_frames=0, reverb_mix=0.0, reverb_decay=1.2)`
+  is a frozen clip record. `end` is the exclusive timeline end. An empty
+  `asset_id` indicates a generated color, title or subtitle depending on the
+  track kind and text. `EFFECTS` maps supported effect names to FFmpeg
+  filters. `use_audio` controls source sound from a timed asset. Fades are
+  nonnegative whole frames bounded by the clip duration; reverb mix is
+  0–100 percent and decay is 0.1–5 seconds. Audio effects require a source
+  audio stream and are bypassed if `use_audio` is false. Version 1 documents
+  lacking the new fields load with neutral defaults.
+- `VideoEditorProject(assets=..., tracks=..., clips=..., width=1920, height=1080)`
+  contains the media bin, ordered tracks, placed clips and render dimensions.
+  Its `duration` property returns the maximum exclusive clip end.
+
+All record IDs default to unique UUID strings. The project methods are:
+
+| Method | Behavior |
+| --- | --- |
+| `asset(asset_id)`, `track(track_id)`, `clip(clip_id)` | Look up records by ID. Asset and clip lookups return `None` if absent. Track lookup raises `StopIteration` for an unknown ID. |
+| `clip_name(clip)`, `track_end(track_id)` | Return the display label or the end of a track in frames. |
+| `add_asset(asset) -> Asset` | Register a source; reuse an existing entry with the same path. |
+| `add_track(kind, name) -> Track` | Create a lane above the existing lanes of that media type. |
+| `put_clip(clip)` | Insert or replace by clip ID, rejecting incompatible lanes, out-of-source trims, invalid properties and same-lane overlaps. |
+| `split(clip_id, frame) -> Clip` | Divide an interior clip interval, returning the new right-hand clip. |
+| `ripple_cut(start, end)` | Remove a half-open frame interval from all tracks, preserving the source offsets of surviving pieces and shifting subsequent clips. |
+| `import_subtitles(path, track_id, offset=0)` | Parse a UTF-8 SRT and insert its cues at the requested frame offset. The operation rolls back if any cue conflicts. |
+| `validate()` | Validate dimensions, IDs, track types, source trims and non-overlapping lane intervals. |
+| `save(path)`, `load(path) -> VideoEditorProject` | Atomically save and read a version 1 `venice-nlve` JSON project. Source paths inside the project directory are stored relative to it. |
+
+### Local rendering
+
+`render_project(project, output, cancel=None, progress=None, *, preview=False) -> Path`
+validates the timeline and exports an MP4 to the destination. It requires
+FFmpeg with libx264 and libass. Disabled tracks do not contribute picture,
+audio or text. Picture gaps render black, audio gaps are silent, and the
+highest active visual lane determines the picture. Audio from video and
+audio clips is converted to stereo and mixed with a peak limiter. Subtitles
+from active tracks combine into timed cues.
+
+Set `preview=True` to produce a smaller composition MP4 using quicker encoder
+settings. `preview_size(project)` returns the even, aspect-preserving dimensions
+within 640 × 360. `audio_mix_inputs(project, clips, *, silence_input, limit, apply_track_mix=True, ffmpeg=None)`
+returns additional FFmpeg inputs and a sample-aligned stereo filter graph.
+It applies convolution reverb with a deterministic decaying room impulse,
+then fades and clip gain, then track gain and balance, before the mix.
+Pass `apply_track_mix=False` to prepare audio for live faders. `limit=True`
+enables the final-mix limiter. The optional FFmpeg executable selects
+convolution-filter options for the installed build. Pass a `threading.Event` to cancel with
+`OperationCancelled`, and a callable receiving a status string for progress
+updates. Export publishes atomically from a temporary file only after
+successful completion.
+
+```python
+from modules.video_editor import Clip, VideoEditorProject, probe_asset, render_project
+
+project = VideoEditorProject(width=1280, height=720)
+video = project.add_asset(probe_asset("scene.mp4"))
+audio = project.add_asset(probe_asset("music.wav"))
+subtitle_track, video_track, still_track, audio_track, _ = project.tracks
+
+project.put_clip(Clip(still_track.id, 0, 90, text="My film", color="#25405d"))
+project.put_clip(Clip(video_track.id, 90, video.frames, video.id))
+project.put_clip(Clip(audio_track.id, 0, min(audio.frames, project.duration), audio.id))
+project.put_clip(Clip(subtitle_track.id, 90, min(60, video.frames), text="Opening scene"))
+project.save("film.nlve.json")
+render_project(project, "film.mp4")
+```
+
+### Qt workspace
+
+`VideoEditorWindow` is the standalone `QMainWindow` with a media bin,
+program preview, track controls, and clip properties. It commits edits
+through validated project copies for session undo and redo. `TimelineWidget`
+draws the track ruler, clip rectangles and playhead. Its
+`selection_changed(clip_id, track_id)`, `seek_requested(frame)`,
+`move_requested(clip_id, track_id, start)`, `edit_requested(clip_id)`,
+`track_toggle_requested(track_id)`, and `track_solo_requested(track_id)`
+signals request operations from the window. `refresh(project, clip_id,
+track_id, playhead, solo_track="")` updates the painted state and `set_zoom(scale)` sets
+horizontal pixels per second.
+
+`ClipDialog(project, kinds, playhead, selected_track, *, asset=None,
+clip=None, generated="", parent=None)` edits clip properties. A successful
+dialog provides the validated `result_clip`, including audio fades and reverb.
+`MixerChannel(track, parent=None)` provides volume and balance sliders and
+spin boxes, emitting `mix_changed(track_id, gain_db, balance)`.
+`set_track(track)` refreshes saved values without emitting an edit. The
+Audio Mixer dock keeps these controls available during playback. `RenderWorker(project, output,
+preview, parent=None)` is a cancellable QThread with a `progress(str)`
+signal, a cancellation event, and `result` or `error` on completion.
+`PreviewScreen.show_frame(frame)` presents a Pillow RGB image with its
+aspect ratio preserved; `clear_frame(message)` resets the display.
+`RenderWorker` returns a `TrackPreview` when preparing an interactive
+preview and a `Path` for final MP4 rendering. `main()` starts the Qt application.
+
+### Live track preview
+
+[modules/video_editor_preview.py](../modules/video_editor_preview.py) uses
+PyAV, Pillow, NumPy and Qt's QAudioSink for interactive playback.
+
+- `prepare_track_preview(project, directory, cancel=None, progress=None)`
+  prepares a `TrackPreview` with picture proxies, caption masks and
+  sample-aligned stereo float PCM for all available lanes. The destination
+  directory must not already exist. It is removed on cancellation or error.
+- `TrackPreview.reusable_for(project)` allows enable-state, track gain and balance, name and track order changes
+  while media, clips, track IDs and output dimensions match.
+- `active_track_ids(project, solo_track="")` selects enabled lanes or the
+  single temporarily soloed lane, including a disabled lane.
+- `PreviewPictureReader.frame(project, position, active)` decodes the highest
+  active picture and stacks enabled caption overlays in track order. Call
+  `close()` to release the decoder.
+- `PreviewAudioMixer.read(start, count, active)` returns a peak-protected
+  stereo float block at 48 kHz for the selected audio lanes.
+  `update_tracks(project)` updates live channel gain and balance;
+  `reset()` clears limiter history.
+- `LivePreviewPlayer.load(prepared, project, position, solo_track="")`
+  takes ownership of the prepared media and silently displays the requested
+  frame. `play()`, `pause()`, `seek(frame)`, `clear()` control transport
+  and release resources. `update_tracks(project, solo_track="")` switches
+  picture, captions, track faders and subsequent audio blocks without restarting the
+  playhead. `frameReady(object)`, `positionChanged(int)`,
+  `playingChanged(bool)`, `errorOccurred(str)` and `warningOccurred(str)`
+  provide UI updates. Solo is a window-session state and is excluded from saved
+  project files and the final renderer.
+
+See the [Non-linear Video Editor user manual](venice-ai-nlve-user-manual.md)
+for the normal interactive workflow.
+
+## 20. Production projects
+
+`modules.production_project` stores a version 1 `venice-production` manifest
+named `project.venice-suite.json`. It indexes native Audio Post-Processing
+projects, copied generation lyrics and versioned mix WAVs. Paths in the manifest
+are relative to the production root. Each mix has a native NLVE timeline in that
+root so the existing NLVE serializer writes relative asset paths. Publishing
+uses a lock with a fresh manifest read to preserve concurrent updates.
+
+| Interface | Behavior |
+| --- | --- |
+| `read_suno_takes(file) -> list[SunoTake]` | Read a Suno manifest without editing it. Each take has the Suno clip ID, generation number, take number, title, local audio path, and matching untimed lyrics. |
+| `ProductionProject.create(parent, name)`, `ProductionProject.load(file)` | Create a new production folder or read and validate an existing manifest. `takes` and `mixes` expose the saved records. |
+| `import_take(source, cancel=None) -> ProductionTake` | Copy a downloaded `SunoTake` into an editable native audio project and save any lyrics. |
+| `audio_document(take) -> Path`, `lyrics_text(take) -> str` | Resolve a saved take's native document and read the copied lyrics. |
+| `publish_mix(take_id, cancel=None) -> ProductionMix` | Render the saved audio project and append a numbered WAV revision with a stable ID. |
+| `timeline_document(mix_id) -> Path` | Resolve or create an NLVE document seeded with that WAV at frame zero. |
+| `import_editor_media(root, source, *, kind=None) -> Asset` | Probe media, optionally enforce its type for relinking, and copy external sources into the production. |
+| `owned_path(root, relative) -> Path` | Resolve a path inside the production boundary, rejecting absolute paths, traversal and links that escape it. |
+
+The optional cancellation argument is a `threading.Event`. The production
+window runs audio imports and mix publications off the Qt event loop.
+
+```python
+from modules.production_project import ProductionProject, read_suno_takes
+from modules.video_editor import VideoEditorProject, render_project
+
+project = ProductionProject.create("/path/to/parent", "Northern Lights Film")
+downloaded = read_suno_takes("/path/to/Northern-Lights.suno-music-project.json")
+take = project.import_take(downloaded[0])
+audio_file = project.audio_document(take)  # Open in Audio Post-Processing to edit.
+mix = project.publish_mix(take.id)
+document = project.timeline_document(mix.id)
+timeline = VideoEditorProject.load(document)
+# Add and save visuals and caption clips in NLVE, or render the audio over black.
+render_project(timeline, project.root / "exports" / "preview.mp4")
+```
+
+The desktop entry point is `python venice-ai-production.py [production-manifest]`.
+`AudioPostProcessingWindow(project_path=None)` and
+`VideoEditorWindow(project_path=None, *, production_root=None, lyrics_path=None)`
+can open native
+documents on startup. The NLVE entry point accepts a native timeline path and
+`--production-root` for production-managed imports and `--lyrics` for the
+optional production lyrics file. See
+the [Production Project user manual](venice-ai-production-user-manual.md).
+
+## 21. Image to Text
 
 Import the synchronous service functions from
 [modules.image_to_text](../modules/image_to_text.py). They are usable without

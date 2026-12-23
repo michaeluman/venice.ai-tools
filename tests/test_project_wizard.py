@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from modules.music_video import TimedWord
+from modules.slideshow_project import TextImageModel
 
 try:
     from PySide6.QtCore import QEventLoop, QProcess, QSettings, Qt, QTimer
@@ -336,6 +337,110 @@ class ProjectWizardTests(unittest.TestCase):
             window._apply_project(window.current_project_file, saved, window.scenes)
             self.assertEqual(window.title_card_seconds(), 0)
             self.assertIsNone(window.title_still_request(paths, "Still-Title"))
+            window.close()
+
+    def test_model_refresh_discovers_title_image_options(self):
+        """The regular model refresh discovers image options along with scene video models."""
+        image_response = Mock()
+        image_response.json.return_value = {"data": [{
+            "id": "title-model", "type": "image", "model_spec": {"name": "Title model",
+                "constraints": {"aspectRatios": ["16:9"]}},
+        }]}
+        video_response = Mock(ok=True)
+        video_response.json.return_value = {"data": [{
+            "id": "scene-text-to-video", "model_spec": {"name": "Scene model", "constraints": {
+                "model_type": "text-to-video", "durations": ["10s"],
+            }},
+        }]}
+        worker = self.project["ProjectModelsWorker"]("unused")
+        image_models, video_models = [], []
+        worker.image_models_ready.connect(image_models.extend)
+        worker.finished.connect(lambda models, _message: video_models.extend(models))
+        with patch.object(self.project["requests"], "get", side_effect=[image_response, video_response]) as get:
+            worker.run()
+        self.assertEqual([call.kwargs["params"]["type"] for call in get.call_args_list], ["image", "video"])
+        self.assertEqual([model.model_id for model in image_models], ["title-model"])
+        self.assertEqual([(model.model_id, kind) for model, kind in video_models], [("scene-text-to-video", "text")])
+
+    def test_generated_still_uses_selected_image_model_and_cache(self):
+        """The wizard, reopened project, generation payload and estimate use the selected still model."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = QSettings(str(root / "settings.ini"), QSettings.IniFormat)
+            window_class = self.project["ProjectWindow"]
+            with patch.dict(window_class.__init__.__globals__, {"QSettings": lambda *_: settings, "load_characters": list}):
+                window = window_class()
+                reopened = window_class()
+            window.api_key = reopened.api_key = ""
+            scene_model = self.project["video"].VideoModelOption(
+                "scene-model", "Scene model", durations=("10s",), resolutions=("720p",), aspect_ratios=("16:9",),
+            )
+            image_models = [
+                TextImageModel("venice-sd35", "Venice SD3.5"),
+                TextImageModel("title-model", "Title model", {"aspectRatios": ["16:9", "9:16"],
+                               "resolutions": ["1K", "2K"], "defaultResolution": "2K"},
+                               {"resolutions": {"2K": {"usd": 0.25}}}),
+            ]
+            video_models = [(scene_model, "text")]
+            window.models_loaded(video_models, "Test video models")
+            window.image_models_loaded(image_models)
+            wizard = self.project["NewProjectWizard"](window, str(root), scene_model, window.create_wizard_project)
+            wizard.set_models(video_models)
+            wizard.set_image_models(image_models)
+            wizard.name.setText("Model Title")
+            wizard.show()
+            self.app.processEvents()
+            wizard.next()
+            wizard.style.setPlainText("A painted mountain at dawn.")
+            wizard.next()
+            wizard.next()
+            wizard.title_enabled.setChecked(True)
+            self.assertTrue(wizard.media.isRowVisible(wizard.title_image_model))
+            wizard.title_image_model.setCurrentIndex(1)
+            wizard.button(wizard.WizardButton.FinishButton).click()
+            self.assertEqual(wizard.result(), QDialog.Accepted)
+            saved = json.loads(window.current_project_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["music_video"]["title_image_model"], "title-model")
+            self.assertTrue(window.render_form.isRowVisible(window.title_image_model))
+            cache_path, payload = window.title_still_request(window.project_paths(), "Model-Title")
+            self.assertEqual(payload["model"], "title-model")
+            self.assertEqual(payload["resolution"], "2K")
+            self.assertEqual(payload["aspect_ratio"], "16:9")
+            self.assertNotIn("width", payload)
+
+            price_session = Mock()
+            price_session.get.return_value.json.return_value = {"data": [{
+                "id": "title-model", "model_spec": {"pricing": image_models[1].pricing},
+            }]}
+            cost = self.project["ProjectCostWorker"]("unused", None)
+            self.assertEqual(cost.estimate_images(price_session, [("title image", payload)]), (0.25, []))
+
+            card = QImage(32, 32, QImage.Format_RGB32)
+            card.fill(0xFF000000)
+            png = root / "response.png"
+            self.assertTrue(card.save(str(png)))
+            asset = self.project["TitleAsset"](cache_path, 5, payload)
+            worker = self.project["ProjectTitleWorker"]("unused", asset)
+            with patch.object(worker, "post_json", return_value={"images": [base64.b64encode(png.read_bytes()).decode("ascii")]}) as post:
+                self.assertEqual(worker.render_title_asset(asset), cache_path)
+                self.assertEqual(worker.render_title_asset(asset), cache_path)
+            post.assert_called_once_with(self.project["IMAGE_GENERATE_URL"], payload)
+            worker.session.close()
+
+            # Restore the saved ID before catalog discovery and hydrate it on refresh.
+            reopened.models_loaded(video_models, "Test video models")
+            reopened._apply_project(window.current_project_file, saved, window.scenes)
+            self.assertEqual(reopened.title_image_model.selection(), ("title-model", None))
+            reopened.image_models_loaded(image_models)
+            self.assertEqual(reopened.title_still_request(reopened.project_paths(), "Model-Title"), (cache_path, payload))
+            reopened.rendered_title_edit.setText(str(cache_path))
+            reopened.title_image_model.setCurrentIndex(0)
+            self.assertEqual(reopened.rendered_title_edit.text(), "")
+            other_path, other_payload = reopened.title_still_request(reopened.project_paths(), "Model-Title")
+            self.assertNotEqual(other_path, cache_path)
+            self.assertEqual(other_payload["model"], "venice-sd35")
+            self.assertEqual(reopened.project_payload()["music_video"]["title_image_model"], "venice-sd35")
+            reopened.close()
             window.close()
 
     def test_prepare_title_on_open_and_from_render(self):

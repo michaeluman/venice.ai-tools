@@ -77,7 +77,8 @@ when a compact screen cannot show an entire editor page at once.
    **Reference-to-video** uses character images, and **Text-to-video** uses
    character descriptions.
 3. For Image-to-video, select a starting image or choose to generate one from
-   the first scene at render time. Optionally add a title card, a title caption,
+   the first scene at render time. Optionally add a title card, choose its image
+   or video generation model, enter a title caption,
    and an MP3 or WAV soundtrack. Set whether to remove audio from generated clips
    and select **Create Project**.
 4. Create any recurring characters in the character library.
@@ -311,7 +312,9 @@ When a title card is selected, retained scene audio starts after the card.
 
 In **Project media**, enable **Add an opening title card** and choose **Still
 image** or **Generate a video**. For a still, provide an image or leave the
-field blank to generate one with `venice-sd35` from the **Overall video style**.
+field blank and choose a **Title image model** to generate a still from the
+**Overall video style**. **Refresh Models** retrieves the current Venice
+text-to-image catalog. The default is `venice-sd35`, including for older projects.
 For a video title, choose a Text-to-video model and a supported duration. It
 also uses the overall style as its prompt.
 
@@ -319,8 +322,16 @@ When you open a saved project with an enabled title, the app reuses its title
 file or prepares the missing media in the background. **Render** shows an inline
 preview of a selected or generated still image, preserving its aspect ratio.
 **Preview Title Card** opens the title still or video in your default viewer.
-After choosing **Generated still image** in **Render**, select
+After choosing **Generated still image** in **Render**, select a **Title image model** and use
 **Generate Title Image** to prepare and preview it before the full render.
+The selected model and its output framing and default resolution determine the
+image request. The model selection is saved with the project. Changing the model
+clears the displayed generated title and uses a separate cached image for that model.
+
+![Render tab showing the selected title image model and title preview](../images/video-project/title-image-model.png)
+
+*Title image generation settings with a local demonstration image.*
+
 **Start Generation** also prepares the title if needed.
 **Estimate Cost** includes an uncached title video and flags a generated still
 as a separate image charge. The title caption appears over the title, and the
