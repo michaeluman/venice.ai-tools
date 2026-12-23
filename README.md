@@ -17,6 +17,7 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 
 | Tool | Entry point | Purpose |
 | --- | --- | --- |
+| Production Project | `venice-ai-production.py` | Import a Suno take and its lyrics, publish Audio Post-Processing mixes, and open portable NLVE timelines. |
 | Story Writer | `venice-ai-story-writer.py` | Write and revise long-form Markdown with Venice chat models. |
 | Image Generator | `venice-ai-image.py` | Generate image variants with model-aware dimensions, styles, and parameters. |
 | Image Editor | `venice-ai-image-edit.py` | Compare an original image with successive prompt-driven edits and export revisions. |
@@ -25,8 +26,9 @@ The repository is available on GitHub at [muman613/venice.ai-tools](https://gith
 | Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
 | Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
 | Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
+| Non-linear Video Editor (NLVE) | `venice-ai-nlve.py` | Assemble video, still images, mono and stereo audio, title cards and subtitles on a multitrack timeline, mix tracks with live volume and balance, apply clip fades and reverb, and render MP4. |
 | Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
-| Suno Library CLI | `suno-library.py` | List and search your songs, export metadata and lyrics, and synchronize a local catalog using the shared Suno authorization. |
+| Suno Library CLI | `suno-library.py` | Search your songs, export metadata and lyrics, check download credits, download MP3/WAV files, and play saved tracks. |
 | Audio Post-Processing | `venice-ai-audio-post-processing.py` | Import and position multiple recordings, isolate stems per recording, edit stereo waveforms, remix tracks and export audio. |
 | Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
 | Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
@@ -97,6 +99,20 @@ VENICE_API_KEY="your-api-key"
 ```
 
 The video applications ask for a key at startup when `VENICE_API_KEY` is not present in the process environment. Keep local key files out of version control and never commit an API key.
+
+## Production Project
+
+Start the production manager with `python venice-ai-production.py`. Choose
+**Project → New Production…** and **Import Suno Take…** to copy a downloaded
+Suno take and its generation lyrics into a portable folder. Open Audio
+Post-Processing, save your edits, and select **Publish Saved Mix** in the
+production window. Choose a published mix with **Open NLVE Timeline** to add
+visuals and subtitles and render an MP4.
+
+Open `project.venice-suite.json` to return to the production after moving its
+whole folder. Each published WAV keeps its own editable timeline. This
+workflow uses local files and requires FFmpeg and FFprobe. See the
+[Production Project user manual](docs/venice-ai-production-user-manual.md).
 
 ## Story Writer
 
@@ -298,7 +314,7 @@ This application is intended for longer videos authored scene by scene:
 
 1. Open an existing project or choose **New Project**. The wizard remembers your parent directory and creates a folder named after the project.
 2. Describe the overall video style, then choose your video model, resolution, aspect ratio, and maximum segment length. For **Image-to-video**, choose a starting image or generate it from the first scene at render time. Each later scene starts from the previous scene's final frame.
-3. Optionally choose an MP3 or WAV soundtrack and a title card with a caption. Supply a still image, leave it blank to generate a still from the overall style, or choose a text-to-video model to generate a video title. A soundtrack creates a scene queue sized to cover its duration.
+3. Optionally choose an MP3 or WAV soundtrack and a title card with a caption. Supply a still image, leave it blank and choose a **Title image model** to generate a still from the overall style, or choose a text-to-video model to generate a video title. A soundtrack creates a scene queue sized to cover its duration.
 4. Select **Create Project** to save the project JSON and open the editor. Add an overall visual style, create or select recurring global or project-local characters, and write each scene prompt.
 5. For a music video, enter or import lyrics, optionally isolate vocals with Demucs, and review timed SRT subtitles before rendering.
 6. Select **Estimate Cost** for a live Venice quote. **Start Generation** saves and renders the project. Reusable scenes are stored in `video/scenes`, final videos in `video/output`, and lyrics and subtitles in `metadata`.
@@ -345,6 +361,30 @@ For transitions such as crossfades and wipes, FFmpeg blends the next image into 
 Projects retain their imported media, generated stills, settings, slide prompts and local characters under `characters/`. The final MP4 is stored in `video/output`, lyrics in `metadata/slideshow-lyrics.txt`, song-relative subtitles in `metadata/slideshow-song.srt`, and video-relative subtitles in `metadata/<project-name>-rendered.srt`.
 
 Image generation uses `VENICE_API_KEY` (including the supported local environment files). Projects using local stills can render with FFmpeg alone. The shared `requirements.txt` includes the packages for optional vocal isolation and lyric alignment.
+
+## Non-linear Video Editor
+
+![Non-linear Video Editor with a media bin, rendered preview, and multitrack timeline](images/nonlinear-video-editor/editor.png)
+
+Start the standalone editor:
+
+```bash
+python venice-ai-nlve.py
+# Optional: open an existing timeline
+python venice-ai-nlve.py path/to/film.nlve.json
+```
+
+1. Select **Import media…** to populate the media bin with local videos, still images, and audio recordings.
+2. Double-click an asset or choose **Place selected asset…**. Select a compatible track, timeline start, duration, and source-in point where applicable. Use **Playhead** or **Append** for quick placement.
+3. Drag clips on the timeline to reposition them. Double-click a clip to edit its trim, effect, or audio gain. Click the ruler to set the playhead, then select **Split at playhead** to split the selected clip.
+4. Add lanes with **Add track…**, create a **Color screen…**, **Title card…**, or **Subtitle…**, or import an SRT from the **Clips** menu. Use **Ripple cut…** to remove time across all tracks while maintaining synchronization.
+5. Double-click an audio or video clip with sound to set **Audio gain**, **Fade in**, **Fade out**, **Reverb mix** and **Reverb decay**. Select **Build preview** to prepare the edited tracks silently. During playback, use **Audio Mixer** to adjust each video or audio track’s volume and stereo balance, or click a lane’s **On/Off** or **Solo** button. Mixer and enable settings are saved and affect export. Solo is a temporary playback audition.
+6. Save the editable project as `.nlve.json`. Choose **Render MP4…** to export an H.264 video with AAC stereo sound. Set the frame dimensions in **Project → Output size…**.
+
+Local editing and rendering require FFmpeg, FFprobe and the shared Python
+environment, including PyAV for interactive preview. No Venice API key is needed. See the
+[Non-linear Video Editor user manual](docs/venice-ai-nlve-user-manual.md)
+for track ordering, source-file references, clip placement and export details.
 
 ## Suno Music Project
 
@@ -402,6 +442,13 @@ repeat a missing download. The application retains the original generation's
 idempotency key so a retry within Suno's 24-hour window reuses the same request.
 Select a saved take to play it in the GUI or open the project folder.
 
+For drum accompaniment, open **File → Guitar to Drums…**, select **Import Guitar WAV…**,
+then **Generate Drums**. Suno creates a cover and splits out the drums. The app
+aligns the drum stem to the original guitar and exports a separate WAV that starts
+at the same timeline position. The workflow uses FFmpeg and Suno credits. See the
+[guitar-to-drums workflow](docs/suno-ai-music-project-user-manual.md#generate-drums-from-a-guitar-recording)
+for manual alignment when the cover changes the bar structure.
+
 ## Audio Post-Processing
 
 <p align="center">
@@ -419,30 +466,45 @@ python venice-ai-audio-post-processing.py
 3. In **Timeline**, click to seek or drag to select a time range on the synchronized left and right waveforms. Choose the playback target and **Play selection**, with optional looping.
 4. Select an edit scope and use **Split**, **Silence**, **Ripple cut**, **Trim**, or fades. Undo and redo timeline edits, and export just the selected audio if desired.
 5. In **Mixer**, adjust gain, balance, mute and solo for each track, and apply noise reduction, bass/presence/treble EQ, frequency filters, and compression.
-6. Select **Render & play mix** to audition your changes, or use **Play recording source** to hear the selected source reference.
-7. Use **Project → Save Project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio. The Project menu also provides **Open Project…** and **Quit**.
+6. Open **Graphic Equalizer** and choose a track to adjust ten frequency bands from 31.5 Hz to 16 kHz. Choose a built-in **Preset** for vocals, drums, bass, guitar, piano, spoken voice or the full mix, and use **Save preset…** to keep a custom curve for other projects. Use **Bypass graphic EQ** for comparison and **Reset to flat** to zero the band gains.
+7. Select **Render & play mix** or **Preview selected track**. Watch the live playback spectrum and adjust graphic EQ while listening. Use **Play recording source** to hear and analyze the selected source reference.
+8. Use **Project → Save Project**, **Export mix WAV…** and **Export processed stems…** to retain the editable project and resulting audio. The Project menu also provides **Open Project…** and **Quit**.
 
 Select **Help → About Audio Post-Processing…** for the application information and author credit.
 
-All audio processing is local. The shared requirements include PyQtGraph for the timeline. A first separation may download model weights. The six-stem model adds guitar and piano to vocals, drums, bass and other, and separation quality varies with the recording. Timeline edits are non-destructive and saved with their undo and redo history. Outputs are stereo 44.1 kHz, 24-bit WAV with peak protection. See the [Audio Post-Processing user manual](docs/venice-ai-audio-post-processing-user-manual.md) for control details, project storage and troubleshooting.
+All audio processing is local. The shared requirements include PyQtGraph for waveforms and spectrum graphics and PyAV for live EQ filtering. A first separation may download model weights. The six-stem model adds guitar and piano to vocals, drums, bass and other, and separation quality varies with the recording. Timeline edits are non-destructive and saved with their undo and redo history. Outputs are stereo 44.1 kHz, 24-bit WAV with peak protection. See the [Audio Post-Processing user manual](docs/venice-ai-audio-post-processing-user-manual.md) for control details, project storage and troubleshooting.
 
 ## Suno Library CLI
 
 Use the same Suno account and saved Chrome profile configured in the Music
 Project GUI to browse your complete finished-song library from a terminal.
+The list and search results show each song's ID, creation date, duration
+(`MM:SS`), and title.
 
 ```bash
 python suno-library.py login
 python suno-library.py list
+python suno-library.py list --downloaded
 python suno-library.py search "A Perfect World"
 python suno-library.py export --format csv -o songs.csv
 python suno-library.py sync --with-lyrics
 python suno-library.py list --offline
+python suno-library.py versions "A Perfect World"
+python suno-library.py check-download "A Perfect World" --version 1 --format both
+python suno-library.py download "A Perfect World" --version 1 --format both --free-only
+python suno-library.py play TRACK_UUID
 ```
 
-The CLI makes read-only requests; it does not generate or download songs.
-See the [Suno Library CLI manual](docs/suno-library-user-manual.md) for
-account switching, exports, and offline catalog usage.
+Downloads support MP3 and WAV according to your Suno account. Use `--free-only`
+to skip credit-required downloads, or approve a credit in the terminal when
+prompted. Use `versions` to see numbered title matches and `--version` to choose
+one. The numbers describe library matches ordered by creation time and UUID.
+Audio is stored under the local Suno library's `audio/` directory with the song
+title and track UUID in the filename, plus a version label when requested.
+Use `--directory` to choose a different destination. Playback uses `ffplay`
+from FFmpeg and works offline with saved audio. See the
+[Suno Library CLI manual](docs/suno-library-user-manual.md) for account
+switching, exports, download eligibility, and local playback.
 
 ## Classic one-minute video generator
 

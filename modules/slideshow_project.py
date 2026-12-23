@@ -229,10 +229,10 @@ def frame_size(settings, image=False):
                  for value in (x, y))
 
 
-def fetch_image_models(api_key):
-    """Discover live text-to-image and reference image models."""
+def fetch_text_image_models(api_key, *, timeout=30):
+    """Discover live text-to-image models with their generation constraints and prices."""
     response = requests.get(f"{API_BASE_URL}/models", headers={"Authorization": f"Bearer {api_key}"},
-                            params={"type": "image"}, timeout=30)
+                            params={"type": "image"}, timeout=timeout)
     response.raise_for_status()
     models = response.json()["data"]
     if isinstance(models, dict):
@@ -247,7 +247,12 @@ def fetch_image_models(api_key):
                                        spec.get("constraints") or {}, model_pricing(item) or {}))
     if not text:
         raise RuntimeError("Venice returned no text-to-image models.")
-    return sorted(text, key=lambda item: item.name.casefold()), fetch_edit_models(api_key=api_key)
+    return sorted(text, key=lambda item: item.name.casefold())
+
+
+def fetch_image_models(api_key):
+    """Discover live text-to-image and reference image models."""
+    return fetch_text_image_models(api_key), fetch_edit_models(api_key=api_key)
 
 
 def slide_inputs(project, slide, characters):
@@ -335,7 +340,8 @@ def usable_image(path):
         return False
 
 
-def _text_payload(settings, prompt, model):
+def text_image_payload(settings, prompt, model):
+    """Build the Venice text-to-image request using the selected model's sizing settings."""
     constraints = model.constraints
     pricing = model.pricing if isinstance(model.pricing, dict) else {}
     sizing = settings["image_sizing"]
@@ -368,7 +374,7 @@ def generate_text_image(settings, prompt, model, api_key):
     if limit and len(prompt) > limit:
         raise ValueError(f"Image prompt exceeds {limit:,} characters.")
     try:
-        response = requests.post(f"{API_BASE_URL}/image/generate", json=_text_payload(settings, prompt, model),
+        response = requests.post(f"{API_BASE_URL}/image/generate", json=text_image_payload(settings, prompt, model),
             headers={"Authorization": f"Bearer {key}", "Accept": "application/json"}, timeout=(30, 240))
         if not response.ok:
             raise RuntimeError(f"Venice returned HTTP {response.status_code}: {response.text[:1500]}")

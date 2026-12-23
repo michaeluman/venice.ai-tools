@@ -51,10 +51,25 @@ ready to review and share.
    subtitle cues, design a title card, and render an MP4 with FFmpeg using the
    original soundtrack and optional on-screen lyrics.
 
+The **Suno Music Project** can also generate drum accompaniment from a guitar WAV.
+It imports the original recording, requests a Suno cover and drum stem, and aligns
+the separate drum WAV to the guitar's timeline. The project saves intermediate
+files so alignment can be revised without repeating generation. See the
+[guitar-to-drums workflow](suno-ai-music-project-user-manual.md#generate-drums-from-a-guitar-recording).
+
 ![Suno Music Project showing an editable song draft, generation history and two downloaded takes](../images/suno-music-project/09-completed-project.png)
 
 *The Suno Music Project keeps songwriting, alternate performances, and file
 downloads together. Screenshot from the application's offline demonstration.*
+
+## Keep a music video production together
+
+The **Production Project** manager brings a downloaded Suno take and its
+generation lyrics into one portable folder. Open the recording in Audio
+Post-Processing and publish successive mixes, then build an editable
+NLVE timeline from the mix you choose. The timeline keeps that WAV and
+its imported visuals when the production folder moves. See the
+[Production Project user manual](venice-ai-production-user-manual.md).
 
 ## Enhance a recorded or generated performance
 
@@ -72,7 +87,9 @@ stem, split segments, apply fades, or cut and trim time across all tracks.
 Edits and undo/redo history are retained in the project.
 
 Each track has independent gain, balance, mute and solo, noise reduction,
-three-band EQ, frequency cutoffs and compression. Preview the selected track,
+three-band EQ, frequency cutoffs and compression. The ten-band graphic equalizer
+supports live adjustment, built-in and user presets, and bypass. Monitor the
+playback spectrum while adjusting the graphic EQ. Preview the selected track,
 compare a rendered mix against the original, and export a peak-protected WAV
 or individual enhanced stems for further production. The application keeps the
 original and extracted audio in the project, with edit history and mixer
@@ -88,13 +105,15 @@ Demucs may download weights at first use.
 
 ### Cinematic music videos
 
-The **Suno Library CLI** can search and export the completed-song catalog, retrieve lyrics, and retain a local searchable SQLite catalog using the Music Project's existing OAuth authorization and browser preference.
+The **Suno Library CLI** can search and export the completed-song catalog, display each song's duration, retrieve lyrics, and retain a local searchable SQLite catalog using the Music Project's existing OAuth authorization and browser preference. It distinguishes same-title versions, checks whether a song requires a download credit, saves named MP3 or WAV audio with optional credit approval, and plays locally saved tracks with FFmpeg's `ffplay` player.
 
 The **Video Project Builder** gives creators scene-by-scene control over a
 long-form visual production. Establish an overall visual style, write the action
 for each scene, and select recurring characters from the global or project-specific library.
 Text-to-video, image-to-video, and reference-to-video models open up different
 approaches to visual storytelling.
+The project can generate an opening still or video title with its own selected
+Venice model.
 
 In image-to-video mode, the final frame of one scene becomes the starting frame
 of the next, helping build continuity across a longer sequence. Compatible
@@ -125,6 +144,34 @@ generation requests.
 
 This makes it especially attractive for lyric videos, illustrated ballads,
 concept albums, acoustic performances, and frequent music releases.
+
+## Assemble and edit finished media
+
+The **Non-linear Video Editor (NLVE)** brings existing video clips, still
+images, voice recordings and music together on an editable multitrack
+timeline. Its media bin keeps source files available for reuse. Place and
+trim clips with timing dialogs or drag them to new positions on the timeline.
+Create additional video, still, audio and subtitle tracks, add solid colors and
+text title cards, and apply per-clip visual effects. Split clips at the
+playhead or remove a time interval across all tracks with a ripple cut.
+
+The editor mixes embedded video sound with independent mono or stereo audio
+clips, supports SRT subtitle import and prepares a track-based playback preview
+that loads silently until the user starts playback. On/Off and Solo controls
+switch picture, audio and subtitle lanes live. Solo is a temporary audition,
+while saved enable settings determine the export. The Audio Mixer adjusts each
+video or audio lane’s gain and stereo balance during playback. Individual
+clips can have audio fade-in, fade-out and convolution reverb, with all
+settings retained in the editable project and applied to the export.
+Save an editable JSON timeline and export an H.264/AAC MP4 at the chosen
+dimensions. All processing takes place locally with FFmpeg.
+
+![Non-linear Video Editor with a rendered preview and five timeline tracks](../images/nonlinear-video-editor/editor.png)
+
+*A short test production with a video, still image, stereo recording, timed
+subtitles and individual track controls.*
+
+See the [Non-linear Video Editor user manual](venice-ai-nlve-user-manual.md).
 
 ## A creative toolkit for every stage of production
 
