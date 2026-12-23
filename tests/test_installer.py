@@ -8,8 +8,93 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import zipfile
 
 import install
+
+
+class InstallerEntryPointTests(unittest.TestCase):
+    """Check the GUI entry point and verify that the Debian payload is complete."""
+
+    def test_gui_uses_default_or_explicit_destination(self):
+        """Route GUI requests through the same destination selection as the CLI."""
+        gui = mock.Mock()
+        gui.run_gui.return_value = 0
+        with mock.patch.dict(sys.modules, {"install_gui": gui}), \
+                mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/tmp/custom-data"}):
+            with mock.patch.object(sys, "argv", ["install.py", "--gui"]):
+                self.assertEqual(install.main(), 0)
+            gui.run_gui.assert_called_once_with("/tmp/custom-data/venice-ai-tools")
+            with mock.patch.object(sys, "argv", ["install.py", "--gui", "--destination", "/tmp/my tools"]):
+                self.assertEqual(install.main(), 0)
+            gui.run_gui.assert_called_with("/tmp/my tools")
+
+    @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("dpkg"), "Debian packaging tools required.")
+    def test_debian_package_payload(self):
+        """Check the directly installed applications and the package's automatic runtime setup."""
+        with tempfile.TemporaryDirectory(prefix="venice-deb-test-") as temporary:
+            root = Path(temporary)
+            subprocess.run([sys.executable, str(install.SOURCE / "build-deb.py"),
+                            "--version", "1.2.3", "--output-dir", str(root)],
+                           check=True, capture_output=True, timeout=30)
+            package = root / "venice-ai-tools_1.2.3_all.deb"
+            metadata = subprocess.check_output(["dpkg-deb", "--field", str(package)], text=True)
+            for field in ("Package: venice-ai-tools", "Version: 1.2.3", "Architecture: all",
+                          "python3-venv", "ffmpeg", "libxcb-cursor0"):
+                self.assertIn(field, metadata)
+            extracted = root / "extracted"
+            subprocess.run(["dpkg-deb", "--extract", str(package), str(extracted)], check=True, timeout=30)
+            app = extracted / "usr/share/venice-ai-tools"
+            self.assertEqual((app / "requirements.txt").read_bytes(), (install.SOURCE / "requirements.txt").read_bytes())
+            for filename in ("install.py", "configure_runtime.py", "launch", "LICENSE", "COPYING.GPL", "NOTICE"):
+                self.assertTrue((app / filename).is_file(), filename)
+            self.assertFalse((app / "install_gui.py").exists())
+            for command in install.COMMANDS:
+                self.assertTrue((app / f"{command}.py").is_file(), command)
+                launcher = extracted / "usr/bin" / command
+                self.assertTrue(os.access(launcher, os.X_OK))
+                self.assertIn(f"/usr/share/venice-ai-tools/launch {command}", launcher.read_text())
+            self.assertEqual(sorted(path.name for path in (app / "modules").glob("*.py")),
+                             sorted(path.name for path in (install.SOURCE / "modules").glob("*.py")))
+            for command in install.APPLICATIONS:
+                desktop = extracted / f"usr/share/applications/io.github.muman613.{command}.desktop"
+                self.assertIn(f"Exec=/usr/bin/{command}\n", desktop.read_text())
+            for brand in ("venice", "suno"):
+                self.assertTrue((extracted / f"usr/share/icons/hicolor/32x32/apps/venice-ai-tools-{brand}.png").is_file())
+            control = root / "control"
+            subprocess.run(["dpkg-deb", "--control", str(package), str(control)], check=True, timeout=30)
+            self.assertTrue(os.access(control / "postinst", os.X_OK))
+            self.assertIn("configure_runtime.py", (control / "postinst").read_text())
+            self.assertTrue(os.access(control / "postrm", os.X_OK))
+
+            # Install a tiny local wheel through the same helper used by postinst.
+            wheel = root / "venice_test_dependency-1.0-py3-none-any.whl"
+            metadata_dir = "venice_test_dependency-1.0.dist-info"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("venice_test_dependency.py", "MESSAGE = 'package dependency'\n")
+                archive.writestr(f"{metadata_dir}/METADATA", "Metadata-Version: 2.1\nName: venice-test-dependency\nVersion: 1.0\n")
+                archive.writestr(f"{metadata_dir}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+                archive.writestr(f"{metadata_dir}/RECORD", "")
+            requirements = app / "requirements.txt"
+            requirements.write_text(f"{wheel}\n")
+            runtime = root / "runtime"
+            configure = [sys.executable, "-c", "from configure_runtime import configure_runtime; "
+                         "import sys; configure_runtime(sys.argv[1])", str(runtime)]
+            env = dict(os.environ, PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull)
+            options = dict(cwd=app, env=env, capture_output=True, text=True, timeout=60)
+            subprocess.run(configure, check=True, **options)
+            release = (runtime / "current").resolve()
+            python = release / "venv/bin/python"
+            result = subprocess.check_output([str(python), "-c", "from venice_test_dependency import MESSAGE; print(MESSAGE)"], text=True)
+            self.assertEqual(result.strip(), "package dependency")
+            reused = subprocess.run(configure, check=True, **options)
+            self.assertIn("Using existing Python environment", reused.stdout)
+            self.assertEqual((runtime / "current").resolve(), release)
+            requirements.write_text("venice-installer-missing-test-package==1\n")
+            self.assertNotEqual(subprocess.run(configure, **options).returncode, 0)
+            self.assertEqual((runtime / "current").resolve(), release)
+            self.assertEqual(list(runtime.glob("release-*")), [release])
 
 
 @unittest.skipUnless(sys.platform == "linux", "The installer targets Linux.")
@@ -85,7 +170,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Installation directory", first.stdout)
         current = self.dest / "current"
         release = current.resolve()
-        commands = {script.stem for script in install.SOURCE.glob("*.py")} - {"install"}
+        commands = {script.stem for script in install.SOURCE.glob("*.py")} - {"install", "install_gui", "build-deb"}
         self.assertEqual({path.name for path in (current / "bin").iterdir()}, commands)
         for filename in ("LICENSE", "COPYING.GPL", "NOTICE"):
             self.assertEqual((current / "app" / filename).read_bytes(),

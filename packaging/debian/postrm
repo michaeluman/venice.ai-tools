@@ -1,0 +1,12 @@
+#!/bin/sh
+# Remove the package-managed runtime on uninstall. Upgrades retain compatible environments.
+set -e
+
+case "$1" in
+    remove|purge|disappear)
+        runtime=/var/lib/venice-ai-tools
+        if [ ! -L "$runtime" ] && [ -f "$runtime/.venice-ai-tools-install" ]; then
+            rm -rf -- "$runtime"
+        fi
+        ;;
+esac

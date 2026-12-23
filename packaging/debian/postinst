@@ -1,0 +1,13 @@
+#!/bin/sh
+# Configure the package's private Python environment before APT finishes installation.
+set -e
+umask 022
+
+case "$1" in
+    configure)
+        # Use the Debian Python even if the administrator also has a local Python.
+        PATH=/usr/sbin:/usr/bin:/sbin:/bin
+        export PATH
+        python3 -Es /usr/share/venice-ai-tools/configure_runtime.py
+        ;;
+esac

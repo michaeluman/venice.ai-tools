@@ -55,24 +55,51 @@ For Python integration, reusable module APIs and example code, see the
 - FFmpeg and FFprobe on `PATH` for video and local audio processing (FFmpeg 4.4 or newer for the slideshow transition effects)
 - A desktop environment capable of running PySide6 applications
 
-Install FFmpeg and Python's virtual environment support on Ubuntu or Debian:
+Install FFmpeg and Python's virtual environment support on Ubuntu or Debian.
+Install Tkinter (`python3-tk`) if you plan to use the graphical installer.
 
 ```bash
-sudo apt install ffmpeg python3-venv
+sudo apt install ffmpeg python3-venv python3-tk
 ```
 
 ## Installation
+
+### Install from a Debian package
+
+On Ubuntu or Debian, install the `venice-ai-tools` package with APT.
+To build the package from this repository, run the following commands.
+
+```bash
+python3 build-deb.py
+sudo apt install ./dist/venice-ai-tools_0.1.0_all.deb
+```
+
+APT installs all applications, their system dependencies and the Python
+packages in `requirements.txt` automatically. The Python packages are installed
+into a private system-wide environment under `/var/lib/venice-ai-tools` during
+package configuration. Allow an internet connection and several gigabytes of
+disk space for downloading and installing the dependencies. When APT finishes,
+all graphical tools are available from the applications menu and all commands
+are available in `/usr/bin`. Every Linux user can launch the tools immediately.
+
+See the [Linux installer user manual](docs/linux-installer-user-manual.md) for
+package building, installation and upgrade instructions.
 
 ### Install for the current Linux user
 
 ```bash
 git clone https://github.com/muman613/venice.ai-tools.git
 cd venice.ai-tools
-python3 install.py
+python3 install.py --gui
 ```
 
-Enter an installation directory or press Enter to use
-`~/.local/share/venice-ai-tools` (under `$XDG_DATA_HOME` when set). The installer
+![Graphical Linux installer](images/installer/installation.png)
+
+Choose an installation directory and select **Install / Update**. The installer
+shows live progress and logs in the Tkinter window. You can also run
+`python3 install.py` to enter a directory in the terminal or press Enter to
+accept the default. Both modes default to `~/.local/share/venice-ai-tools`
+(under `$XDG_DATA_HOME` when set). The installer
 copies the applications and shared modules and installs `requirements.txt`
 in a private Python environment. The license texts and copyright notice are
 included in the installed `current/app` directory. Allow time and disk space
@@ -81,6 +108,7 @@ for the PyTorch and Qt downloads. The installer runs with your regular user acco
 Open a new Bash terminal to use the commands listed above. For example, run
 `venice-ai-video-project` or `suno-library --help` from any directory. To use the
 commands in your existing terminal, run the shell command printed by the installer.
+In the graphical installer this command appears in the installation log.
 
 Find the graphical tools by name in your applications menu. Each entry has
 a Venice or Suno icon. If your desktop has a configured Desktop folder, the
@@ -94,6 +122,7 @@ or in the application.
 
 To supply the destination directly, run
 `python3 install.py --destination "$HOME/Applications/Venice AI Tools"`.
+Add `--gui` to open the graphical installer with that directory pre-filled.
 To update, update your checkout and rerun the installer with the same
 destination. Open applications keep their existing Python environment during
 the upgrade, and new launches use the updated release. The installer reclaims
@@ -126,7 +155,7 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 
 ## Desktop menus and window sizing
 
-Every graphical application has a **File → Quit** command with the native
+Every graphical suite application has a **File → Quit** command with the native
 platform shortcut (`Ctrl+Q` on Linux and Windows, `Cmd+Q` on macOS) and a
 **Help → About…** dialog with an application description and author credit for
 Michael Uman. Choose **File → Theme → Light** or **Dark** to switch the
@@ -633,8 +662,10 @@ Convert one or more `.txt`, `.md`, `.html`, or `.htm` files to MP3. The app extr
 
 Files are processed in order on a background thread. Long documents are split into request-sized chunks, converted, and combined into one MP3 per input file. The queue reports pending, running, completed, and failed items. Select a completed item and use **Play**, **Pause**, or **Stop** for local playback.
 
-Diagnostics are written to `venice-ai-tts.log` in the installation directory
-(the repository root when running from source). The selected model, voice,
+For a Debian package installation, diagnostics are written to
+`~/.local/state/venice-ai-tools/venice-ai-tts.log` (under `$XDG_STATE_HOME` when
+set). For a writable source checkout or per-user installation the log remains
+in its installation directory. The selected model, voice,
 input location, and output directory are remembered between runs.
 
 ## Model listing helper

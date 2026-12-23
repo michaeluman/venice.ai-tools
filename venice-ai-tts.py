@@ -52,8 +52,21 @@ SOURCE_DIR_SETTING = "paths/source_dir"
 OUTPUT_DIR_SETTING = "paths/output_dir"
 REVIEW_HTML_SETTING = "html/review_extracted_text"
 TTS_MODEL_SETTING = "tts/model"
-LOG_FILE = Path(__file__).with_name("venice-ai-tts.log")
 LOGGER = logging.getLogger(__name__)
+
+
+def _log_file():
+    """Use the existing local log or a private state directory for system installations."""
+    local = Path(__file__).with_name("venice-ai-tts.log")
+    if os.access(local if local.exists() else local.parent, os.W_OK):
+        return local
+    state = Path(os.environ.get("XDG_STATE_HOME", ""))
+    if not state.is_absolute():
+        state = Path.home() / ".local/state"
+    return state / "venice-ai-tools" / local.name
+
+
+LOG_FILE = _log_file()
 
 
 class TtsWorker(QObject):
@@ -670,6 +683,7 @@ class TextToSpeechWindow(QMainWindow):
 
 def configure_logging():
     """Write TTS diagnostics to a local log file and stderr."""
+    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",

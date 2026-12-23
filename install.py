@@ -43,6 +43,11 @@ def _xdg_directory(variable, default):
     return configured if configured.is_absolute() else Path.home() / default
 
 
+def default_destination():
+    """Return the default per-user installation directory as a Path."""
+    return _xdg_directory("XDG_DATA_HOME", ".local/share") / "venice-ai-tools"
+
+
 @contextmanager
 def _install_lock(config):
     import fcntl
@@ -95,7 +100,7 @@ def _running_releases(destination):
         if not process.name.isdecimal():
             continue
         try:
-            if process.stat().st_uid != os.getuid():
+            if os.getuid() != 0 and process.stat().st_uid != os.getuid():
                 continue
             arguments = (process / "cmdline").read_bytes().split(b"\0")
         except OSError:
@@ -131,6 +136,21 @@ def _remove_unused_releases(destination, current):
             print(f"Could not remove the previous installation at {release}: {exc}", file=sys.stderr)
 
 
+def _create_environment(venv, requirements, *, pip_options=()):
+    """Create a private virtual environment and install the supplied requirements."""
+    python = venv / "bin" / "python"
+    print("Creating the Python environment and installing dependencies…", flush=True)
+    subprocess.run([sys.executable, "-Im", "venv", str(venv)], check=True)
+    subprocess.run([str(python), "-Im", "pip", "install", *pip_options, "-r", str(requirements)], check=True)
+
+
+def _publish_release(release, destination):
+    """Switch the stable link to a fully prepared release atomically."""
+    pending_link = release / "publish"
+    pending_link.symlink_to(release.name, target_is_directory=True)
+    pending_link.replace(destination / "current")
+
+
 def _build_release(release, destination):
     app = release / "app"
     bin_dir = release / "bin"
@@ -151,9 +171,7 @@ def _build_release(release, destination):
     (app / "venice-ai-tts.log").symlink_to(destination / "venice-ai-tts.log")
     venv = release / "venv"
     python = venv / "bin" / "python"
-    print("Creating the Python environment and installing dependencies…", flush=True)
-    subprocess.run([sys.executable, "-Im", "venv", str(venv)], check=True)
-    subprocess.run([str(python), "-Im", "pip", "install", "-r", str(app / "requirements.txt")], check=True)
+    _create_environment(venv, app / "requirements.txt")
 
     flock = shutil.which("flock")
     for command in COMMANDS:
@@ -287,9 +305,7 @@ def _install(destination, data_dir, config):
         try:
             _build_release(release, destination)
             # Keep the virtual environment at its original path and switch the stable symlink.
-            pending_link = release / "publish"
-            pending_link.symlink_to(release.name, target_is_directory=True)
-            pending_link.replace(current)
+            _publish_release(release, destination)
         finally:
             if not current.is_symlink() or current.readlink() != Path(release.name):
                 shutil.rmtree(release)
@@ -305,16 +321,26 @@ def _install(destination, data_dir, config):
 
 
 def main():
-    """Prompt for an install location and install the suite, returning a shell status."""
+    """Start the CLI or graphical installer and return a shell status."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--destination", help="Install to this directory without prompting.")
+    parser.add_argument("--destination", help="Installation directory (skip the text prompt or pre-fill the GUI).")
+    parser.add_argument("--gui", action="store_true", help="Open the graphical installer (requires Tkinter).")
     args = parser.parse_args()
     if sys.platform != "linux" or sys.version_info < (3, 10):
         parser.error("This installer requires Linux and Python 3.10 or newer.")
 
     data_dir = _xdg_directory("XDG_DATA_HOME", ".local/share")
     config = _xdg_directory("XDG_CONFIG_HOME", ".config") / "venice-ai-tools"
-    default = data_dir / "venice-ai-tools"
+    default = default_destination()
+    if args.gui:
+        try:
+            from install_gui import run_gui
+        except ImportError as exc:
+            print(f"Could not load the graphical installer: {exc}. "
+                  "On Ubuntu/Debian, install python3-tk.", file=sys.stderr)
+            return 1
+        return run_gui(args.destination or str(default))
+
     try:
         selected = args.destination
         if selected is None:

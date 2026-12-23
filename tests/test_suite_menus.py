@@ -212,3 +212,12 @@ class SuiteMenuTests(unittest.TestCase):
                     self.assertTrue(window.isVisible())
                 finally:
                     window.thread = None
+
+    def test_text_to_speech_log_in_read_only_installation(self):
+        """Use the user's state directory when the installed program files are read-only."""
+        _, module, _, _ = next(spec for spec in self.specs if spec[0] == "venice-ai-tts")
+        with tempfile.TemporaryDirectory() as directory, patch.object(module.os, "access", return_value=False):
+            with patch.dict(os.environ, {"XDG_STATE_HOME": directory}):
+                self.assertEqual(module._log_file(), Path(directory) / "venice-ai-tools/venice-ai-tts.log")
+            with patch.dict(os.environ, {"XDG_STATE_HOME": "relative"}), patch.object(Path, "home", return_value=Path(directory)):
+                self.assertEqual(module._log_file(), Path(directory) / ".local/state/venice-ai-tools/venice-ai-tts.log")

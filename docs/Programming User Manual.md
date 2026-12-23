@@ -45,6 +45,35 @@ pip install -r requirements.txt
 
 Install FFmpeg and FFprobe for video, subtitles, and audio duration probing. FFmpeg must include the libass subtitles filter for caption rendering. Demucs and faster-whisper support local stem separation and transcription, and their first use may download model weights. PySide6 provides the desktop interfaces. Requests, Pillow, Beautiful Soup and Markdown handle Venice API calls, image data and text extraction. Suno connectivity uses the MCP client, httpx2 and Pydantic.
 
+### Linux installation and packaging
+
+`install.py` provides the per-user installation and upgrade workflow.
+`default_destination()` returns a `Path` under the absolute `XDG_DATA_HOME`
+directory, or under `~/.local/share` when that variable is unset or relative.
+`main()` parses `--destination` and `--gui` and returns a process status.
+`install_gui.run_gui(destination)` starts the Tkinter interface with the given
+directory pre-filled and returns a process status when the window closes.
+Its `InstallerWindow(root, destination)` runs `install.py --destination` in
+a background subprocess, forwarding its combined output through a queue to
+the Tk event loop. Tkinter is provided by the OS `python3-tk` package on
+Ubuntu and Debian.
+
+The `build-deb.py` script stages the application sources, resources, desktop
+entries and maintainer scripts and invokes `dpkg-deb` to create the
+architecture-independent `venice-ai-tools` package. Use `--version` and
+`--output-dir` to control the archive name and destination. APT owns the
+application files under `/usr/share/venice-ai-tools` and commands in `/usr/bin`.
+The package's `postinst` calls `configure_runtime(destination)` in
+`packaging/debian/configure_runtime.py` to install `requirements.txt` in a
+versioned private environment under `/var/lib/venice-ai-tools`. The runtime
+helper shares the environment creation and atomic release publication logic
+with `install.py`. It reuses a compatible environment when the Python ABI and
+requirements remain the same and only publishes a new environment after
+dependency installation and `pip check` succeed. The system launcher holds a
+shared release lock while an application is running. The package's `postrm`
+removes the package-managed runtime when the package is uninstalled.
+See the [Linux installer user manual](linux-installer-user-manual.md).
+
 Run Python from the repository root so that `modules` is importable. Use the normal Python import statements in this manual, including when developing a separate command-line script.
 
 ### Credentials and network operations
