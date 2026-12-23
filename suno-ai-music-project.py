@@ -5,15 +5,19 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
+import shutil
 import sys
+import tempfile
 import threading
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPushButton, QScrollArea, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTextEdit,
     QVBoxLayout, QWidget,
@@ -21,12 +25,15 @@ from PySide6.QtWidgets import (
 
 from modules.qt_theme import theme_palette
 from modules.qt_window import fit_window_to_available_screen
+from modules.suno_guitar_drums import (
+    DEFAULT_DRUM_STYLE, guitar_drum_paths, import_guitar, parse_alignment, run_guitar_drums,
+)
 from modules.suno_mcp import (
     authorization_chrome_profile, chrome_profiles, credentials_path, describe_error,
     set_authorization_chrome_profile,
 )
 from modules.suno_music_project import (
-    DEFAULT_DRAFT, PROJECT_SUFFIX, MusicProject, account_models, run_generation,
+    DEFAULT_DRAFT, PROJECT_SUFFIX, MusicProject, account_models, run_generation, valid_audio_file,
 )
 from modules.tts import get_venice_api_key
 from modules.venice_songwriting import SongwritingModel, fetch_songwriting_models, generate_songwriting
@@ -102,10 +109,11 @@ class GenerationWorker(QThread):
     credit_requested = Signal(str, str)
     failed = Signal(str)
 
-    def __init__(self, project, record, parent=None):
+    def __init__(self, project, record, parent=None, *, operation=run_generation):
         super().__init__(parent)
         self.project = project
         self.record = record
+        self.operation = operation
         self.cancel = threading.Event()
         self.credit_answered = threading.Event()
         self.credit_approved = False
@@ -124,6 +132,8 @@ class GenerationWorker(QThread):
         """Ask the user before confirming a Suno download-credit charge."""
         self.credit_approved = False
         self.credit_answered.clear()
+        if self.cancel.is_set():
+            return False
         self.credit_requested.emit(title, format)
         self.credit_answered.wait()
         return self.credit_approved and not self.cancel.is_set()
@@ -131,10 +141,222 @@ class GenerationWorker(QThread):
     def run(self):
         """Submit, wait and download using the project's persisted request."""
         try:
-            asyncio.run(run_generation(self.project, self.record, self.cancel,
+            asyncio.run(self.operation(self.project, self.record, self.cancel,
                                        self.approve_credit, self.progress.emit))
         except Exception as exc:
             self.failed.emit(describe_error(exc))
+
+
+class GuitarDrumsDialog(QDialog):
+    """Import guitar WAVs and export separate drums from resumable Suno jobs."""
+
+    def __init__(self, project, parent=None):
+        super().__init__(parent)
+        self.project = project
+        self.worker = None
+        self.setWindowTitle("Guitar to Drums")
+        self.setMinimumWidth(680)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.recordings = QComboBox()
+        self.recordings.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.recordings.setMinimumContentsLength(24)
+        self.recordings.currentIndexChanged.connect(self._select_recording)
+        self.import_button = QPushButton("Import Guitar WAV…")
+        self.import_button.clicked.connect(self._import)
+        source_row = QHBoxLayout()
+        source_row.addWidget(self.recordings, 1)
+        source_row.addWidget(self.import_button)
+        form.addRow("Guitar recording", source_row)
+        self.style = QLineEdit(DEFAULT_DRUM_STYLE)
+        self.style.setMaxLength(500)
+        form.addRow("Drum style", self.style)
+        self.guitar_times = QLineEdit()
+        self.guitar_times.setPlaceholderText("e.g. 0.40, 8.40")
+        form.addRow("Guitar beat times (s)", self.guitar_times)
+        self.drum_times = QLineEdit()
+        self.drum_times.setPlaceholderText("e.g. 0.75, 9.10")
+        form.addRow("Suno drum beat times (s)", self.drum_times)
+        self.alignment_help = QLabel("Leave beat times blank for automatic alignment. "
+                                    "For manual alignment, enter matching beats in order using comma-separated seconds.")
+        self.alignment_help.setWordWrap(True)
+        form.addRow(self.alignment_help)
+        layout.addLayout(form)
+        self.progress = QLabel()
+        self.progress.setWordWrap(True)
+        self.progress.setTextFormat(Qt.PlainText)
+        self.progress.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.progress)
+        buttons = QHBoxLayout()
+        self.run_button = QPushButton("Generate Drums")
+        self.run_button.clicked.connect(self._run)
+        self.pause_button = QPushButton("Pause")
+        self.pause_button.clicked.connect(self._pause)
+        self.export_button = QPushButton("Export Drum WAV…")
+        self.export_button.clicked.connect(self._export)
+        self.files_button = QPushButton("Open Audio Folder")
+        self.files_button.clicked.connect(self._open_audio_folder)
+        for button in (self.run_button, self.pause_button, self.export_button, self.files_button):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        for record in self.project.data.get("guitar_drums", []):
+            self.recordings.addItem(record["name"], record["id"])
+        self.recordings.setCurrentIndex(self.recordings.count() - 1)
+        self._select_recording()
+
+    def _record(self):
+        selected = self.recordings.currentData()
+        return next((record for record in self.project.data.get("guitar_drums", [])
+                     if record["id"] == selected), None)
+
+    def _select_recording(self, *_args):
+        record = self._record()
+        self.style.setText(record["style"] if record else DEFAULT_DRUM_STYLE)
+        self.style.setCursorPosition(0)
+        stored = record.get("anchors", []) if record and record.get("manual_alignment") else []
+        self.guitar_times.setText(", ".join(f"{target:g}" for _, target in stored))
+        self.drum_times.setText(", ".join(f"{source:g}" for source, _ in stored))
+        self._update_controls()
+
+    def _update_controls(self):
+        record = self._record()
+        idle = self.worker is None
+        raw = output = False
+        if record:
+            _, _, stem, aligned = guitar_drum_paths(self.project, record)
+            raw = valid_audio_file(stem, "mp3")
+            output = valid_audio_file(aligned, "wav")
+        self.recordings.setEnabled(idle and record is not None)
+        self.import_button.setEnabled(idle)
+        self.style.setEnabled(idle and bool(record and not record.get("audio-covers-create_started_at")))
+        self.guitar_times.setEnabled(idle and raw)
+        self.drum_times.setEnabled(idle and raw)
+        self.run_button.setEnabled(idle and record is not None)
+        self.run_button.setText("Align Drums" if raw else "Resume" if record and
+                                record["status"] != "imported" else "Generate Drums")
+        self.pause_button.setEnabled(not idle and not self.worker.cancel.is_set())
+        self.export_button.setEnabled(idle and output)
+        self.files_button.setEnabled(idle and record is not None)
+        if not idle:
+            return
+        if not record:
+            message = "Import a guitar WAV to start."
+        elif record.get("last_error"):
+            message = record["last_error"]
+        elif output:
+            mode = "manual beat markers" if record.get("manual_alignment") else "Suno's beat maps"
+            message = (f"Drum WAV ready · {record['duration']:.2f} s · Aligned using {mode}. "
+                       "Place it at the guitar file’s start.")
+        elif raw:
+            message = "The Suno drum stem is ready. Align it to the guitar to export a WAV."
+        elif record["status"] == "imported":
+            message = (f"{record['duration']:.2f} s · Generate Drums uploads the guitar to Suno "
+                       "and uses cover and stem credits.")
+        else:
+            message = "Resume to continue the saved Suno job."
+        self.progress.setText(message)
+
+    def _import(self):
+        source, _ = QFileDialog.getOpenFileName(self, "Import Guitar WAV", "", "WAV audio (*.wav)")
+        if not source:
+            return
+        try:
+            record = import_guitar(self.project, source)
+        except Exception as exc:
+            QMessageBox.warning(self, "Cannot import guitar", str(exc))
+            return
+        self.recordings.addItem(record["name"], record["id"])
+        self.recordings.setCurrentIndex(self.recordings.count() - 1)
+
+    def _run(self):
+        record = self._record()
+        if record is None or self.worker:
+            return
+        try:
+            anchors = parse_alignment(self.guitar_times.text(), self.drum_times.text())
+        except ValueError as exc:
+            self.progress.setText(str(exc))
+            return
+        if not record.get("audio-covers-create_started_at"):
+            record["style"] = self.style.text().strip() or DEFAULT_DRUM_STYLE
+        self.worker = GenerationWorker(
+            self.project, record, self, operation=partial(run_guitar_drums, anchors=anchors),
+        )
+        self.worker.progress.connect(self.progress.setText)
+        self.worker.credit_requested.connect(self._ask_credit)
+        self.worker.failed.connect(lambda error: QMessageBox.warning(self, "Drum generation failed", error))
+        self.worker.finished.connect(self._finished)
+        self.worker.start()
+        self._update_controls()
+
+    def _pause(self):
+        if self.worker:
+            self.worker.request_pause()
+            self.pause_button.setEnabled(False)
+            self.progress.setText("Pausing after the current Suno request…")
+
+    def _ask_credit(self, title, format):
+        if self.worker and not self.worker.cancel.is_set():
+            answer = QMessageBox.question(
+                self, "Suno download credit",
+                f"Suno requires a download credit for the {title.lower()} ({format.upper()}). Spend the credit?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if self.worker:
+                self.worker.credit_answer(answer == QMessageBox.Yes)
+
+    def _finished(self):
+        self.worker.deleteLater()
+        self.worker = None
+        self._update_controls()
+
+    def _export(self):
+        record = self._record()
+        if not record or self.worker:
+            return
+        directory, _, _, output = guitar_drum_paths(self.project, record)
+        destination, _ = QFileDialog.getSaveFileName(
+            self, "Export Drum WAV", str(directory / (Path(record["name"]).stem + "-drums.wav")),
+            "WAV audio (*.wav)",
+        )
+        if not destination:
+            return
+        path = Path(destination)
+        if path.suffix.lower() != ".wav":
+            path = path.with_name(path.name + ".wav")
+            if path.exists() and QMessageBox.question(
+                self, "Replace WAV?", f"Replace {path.name}?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            ) != QMessageBox.Yes:
+                return
+        try:
+            if path.resolve() in {guitar_drum_paths(self.project, item)[1]
+                                  for item in self.project.data.get("guitar_drums", [])}:
+                raise ValueError("Choose a different path to preserve the project's guitar recording.")
+            if path.resolve() != output:
+                with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as target:
+                    temporary = Path(target.name)
+                try:
+                    shutil.copyfile(output, temporary)
+                    os.replace(temporary, path)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Cannot export drums", str(exc))
+            return
+        self.progress.setText(f"Exported {path.name}. Place it at the guitar file’s start.")
+
+    def _open_audio_folder(self):
+        record = self._record()
+        if record:
+            directory, *_ = guitar_drum_paths(self.project, record)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
+
+    def reject(self):
+        """Pause the active job before the dialog can close."""
+        if self.worker:
+            self._pause()
+        else:
+            super().reject()
 
 
 class MusicProjectWindow(QMainWindow):
@@ -176,6 +398,7 @@ class MusicProjectWindow(QMainWindow):
         self.open_action = self._action("Open Project…", self.choose_project, QKeySequence.Open)
         self.save_action = self._action("Save Project", self.save_project, QKeySequence.Save)
         self.file_menu.addSeparator()
+        self.drums_action = self._action("Guitar to Drums…", self.open_guitar_drums)
         self.folder_action = self._action("Open Project Folder", self.open_folder)
         self._action("Quit", self.close, QKeySequence.Quit)
 
@@ -401,6 +624,7 @@ class MusicProjectWindow(QMainWindow):
         self.save_action.setEnabled(active and not busy)
         self.save_button.setEnabled(active and not busy)
         self.folder_action.setEnabled(active)
+        self.drums_action.setEnabled(active and not busy)
         self.folder_button.setEnabled(active)
         self.editor.setEnabled(active and not busy)
         self._update_songwriting_controls()
@@ -531,6 +755,11 @@ class MusicProjectWindow(QMainWindow):
             self._show_project(MusicProject.load(path))
         except Exception as exc:
             QMessageBox.warning(self, "Cannot open project", str(exc))
+
+    def open_guitar_drums(self):
+        """Open the project's independent guitar-to-drums workflow."""
+        if self.project is not None and self.worker is None and self.save_project():
+            GuitarDrumsDialog(self.project, self).exec()
 
     def open_folder(self):
         """Reveal the active output directory using the system file manager."""

@@ -339,6 +339,42 @@ Northern-Lights/
 Actual clip IDs are supplied by Suno. The `metadata/` folder is available for
 related files, such as additional lyric drafts, notes, or album artwork.
 
+### Generate drums from a guitar recording
+
+1. Open or create a music project. Choose **File → Guitar to Drums…**, then
+   **Import Guitar WAV…**. The app copies the original WAV into the project.
+2. Edit **Drum style** and select **Generate Drums**. Suno receives the guitar
+   recording and generates a cover. The app picks a completed take and requests
+   instrument stems. This stage uses your Suno cover and stem credits. If Suno
+   asks for a download credit, the app prompts before spending it.
+3. The app uses Suno's beat maps for the uploaded guitar and the cover to align
+   the drums. When the WAV is ready, select **Export Drum WAV…**. In your DAW,
+   place the WAV at the same start position as the original guitar file. The WAV
+   matches the guitar's sample rate and duration, with silence wherever the
+   drum stem does not cover the guitar's timeline. Listen through section transitions
+   to check the fit.
+
+![Guitar to Drums dialog with an imported recording and an aligned drum WAV ready for export](../images/suno-music-project/10-guitar-to-drums.png)
+
+The workflow needs FFmpeg and FFprobe on PATH and a Suno account with access to
+audio uploads, covers and instrument stems through MCP. It downloads Suno's MP3
+stem and pitch-preserves it when rendering the stereo WAV.
+
+**Pause** stops local work at the next safe point. Reopen this dialog and select
+the guitar recording to **Resume** an unfinished job. The upload, raw stem and
+aligned output belong to the portable project under
+`audio/guitar-drums/<recording-id>/`. Use **Open Audio Folder** to find
+`guitar.wav`, the downloaded `suno-drums.mp3`, and the aligned `drums.wav`.
+
+If the cover adds an intro, changes the arrangement, or lacks usable beat
+analysis, audition the original and the raw stem. Pick at least two corresponding
+beats, ideally near the start and end, and enter their timestamps in seconds in
+the guitar and Suno beat-time fields. For example, if guitar beats at 0.40 and
+8.40 seconds match drum beats at 0.75 and 9.10 seconds, enter `0.40, 8.40` and
+`0.75, 9.10` respectively. Add pairs around tempo changes as needed. Select
+**Align Drums** to render again from the cached stem. Clearing both fields
+returns to automatic alignment.
+
 ### Use the lyrics in the Venice AI Video Project
 
 The `metadata/lyrics.txt` file contains the most recent saved vocal lyrics. For

@@ -411,6 +411,13 @@ repeat a missing download. The application retains the original generation's
 idempotency key so a retry within Suno's 24-hour window reuses the same request.
 Select a saved take to play it in the GUI or open the project folder.
 
+For drum accompaniment, open **File → Guitar to Drums…**, select **Import Guitar WAV…**,
+then **Generate Drums**. Suno creates a cover and splits out the drums. The app
+aligns the drum stem to the original guitar and exports a separate WAV that starts
+at the same timeline position. The workflow uses FFmpeg and Suno credits. See the
+[guitar-to-drums workflow](docs/suno-ai-music-project-user-manual.md#generate-drums-from-a-guitar-recording)
+for manual alignment when the cover changes the bar structure.
+
 ## Audio Post-Processing
 
 <p align="center">
