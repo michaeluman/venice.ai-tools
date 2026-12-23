@@ -7,19 +7,14 @@ does not generate, download, publish, or modify songs.
 
 ## Setup and browser profiles
 
-From the repository root, activate the suite's virtual environment:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
+Follow the [suite installation guide](../README.md#installation) to add
+`suno-library` to your terminal.
 
 In the Suno Music Project GUI, select **Settings → Suno Authorization Browser…**
 and choose your preferred Chrome profile (or the system browser).
 
 ```bash
-python suno-library.py login
+suno-library login
 ```
 
 When needed, this opens the selected profile; the existing saved OAuth grant
@@ -38,7 +33,7 @@ simultaneous account sessions are not supported.
 
 For remote authorization, use the shared manual callback flow:
 ```bash
-python suno-library.py --no-browser login
+suno-library --no-browser login
 ```
 Open the printed URL in any browser, authorize and paste the final redirect
 URL into the terminal when requested. See [Suno OAuth setup](suno-oauth-setup.md).
@@ -47,20 +42,20 @@ No API key or Venice account is required for library reads.
 ## Commands
 
 ```bash
-python suno-library.py list
-python suno-library.py list --visibility private
-python suno-library.py search "Splashing Down"
-python suno-library.py export --format json -o songs.json
-python suno-library.py export --format csv -o songs.csv
-python suno-library.py lyrics "A Perfect World" -o lyrics.txt
-python suno-library.py lyrics TRACK_UUID -o lyrics.txt
-python suno-library.py sync
-python suno-library.py sync --with-lyrics
-python suno-library.py list --offline
-python suno-library.py search "Splashing Down" --offline
-python suno-library.py export --offline --format json -o catalog.json
-python suno-library.py link TRACK_UUID ~/Videos/A-Perfect-World/project.json
-python suno-library.py tools
+suno-library list
+suno-library list --visibility private
+suno-library search "Splashing Down"
+suno-library export --format json -o songs.json
+suno-library export --format csv -o songs.csv
+suno-library lyrics "A Perfect World" -o lyrics.txt
+suno-library lyrics TRACK_UUID -o lyrics.txt
+suno-library sync
+suno-library sync --with-lyrics
+suno-library list --offline
+suno-library search "Splashing Down" --offline
+suno-library export --offline --format json -o catalog.json
+suno-library link TRACK_UUID ~/Videos/A-Perfect-World/project.json
+suno-library tools
 ```
 
 The CLI follows the server's pagination cursor (up to 50 songs per request)
@@ -83,9 +78,9 @@ offline filtering is limited to title/style search.
 
 To use a different catalog, specify global flags before the subcommand:
 ```bash
-python suno-library.py --db ~/Music/suno-personal.sqlite3 sync
-python suno-library.py --db ~/Music/suno-personal.sqlite3 list --offline
-python suno-library.py --state-dir ~/.local/state/suno-work sync
+suno-library --db ~/Music/suno-personal.sqlite3 sync
+suno-library --db ~/Music/suno-personal.sqlite3 list --offline
+suno-library --state-dir ~/.local/state/suno-work sync
 ```
 
 ## Scope and security

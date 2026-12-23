@@ -135,12 +135,16 @@ The text is illustrative only; **do not infer real lyric timestamps from an MP3 
 
 ## 6. Stage D — Create a Venice music-video project
 
-Start the **existing** application from the repository root:
+Start the application from the source checkout set up in section 2:
 
 ```bash
 export VENICE_API_KEY='your-venice-api-key'
 python venice-ai-video-project.py
 ```
+
+With the [suite installer](../README.md#installation), run
+`venice-ai-video-project` or open **Venice AI Video Project Builder** from the
+applications menu.
 
 The current implementation:
 

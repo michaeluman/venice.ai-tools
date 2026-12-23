@@ -251,10 +251,12 @@ between the first prompt and the final export.
 ## Start creating
 
 Venice.ai Tools is available on GitHub. The repository includes the Python
-applications, shared dependencies, illustrated user manuals, and installation
-instructions. Run the tools on a computer with a supported graphical desktop,
-Python 3.10 or newer, and the required dependencies. Video rendering also uses
-FFmpeg. Online generation requires the appropriate Venice API access or Suno
+applications, shared dependencies, illustrated user manuals, and a Linux
+installer. Choose an installation directory and open the tools from your
+applications menu, Desktop shortcuts, or Bash. Run the tools on a computer with
+a supported graphical desktop, Python 3.10 or newer, and the required
+dependencies. Video rendering also uses FFmpeg.
+Online generation requires the appropriate Venice API access or Suno
 account authorization, and service credits, available models, and download
 options depend on the connected services.
 
@@ -268,7 +270,7 @@ project.
 
 **[Explore Venice.ai Tools on GitHub](https://github.com/muman613/venice.ai-tools)**
 
-[Installation and tool guide](../README.md) ·
+[Installation and tool guide](../README.md#installation) ·
 [Suno Music Project manual](suno-ai-music-project-user-manual.md) ·
 [Suno Library CLI manual](suno-library-user-manual.md) ·
 [Audio Post-Processing manual](venice-ai-audio-post-processing-user-manual.md) ·

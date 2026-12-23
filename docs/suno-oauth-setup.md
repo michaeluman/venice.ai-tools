@@ -17,16 +17,7 @@ You need Python 3.10 or newer, an internet connection, and a Suno account.
 For the desktop application, you also need a graphical environment and a web
 browser.
 
-Run these commands from the repository root in a terminal on Linux:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-If you already have a virtual environment for the suite, activate it and install
-the requirements there.
+Follow the [suite installation guide](../README.md#installation).
 
 The Suno authorization flow is independent of the optional Venice-powered
 songwriting features. You can connect to Suno before configuring
@@ -34,10 +25,10 @@ songwriting features. You can connect to Suno before configuring
 
 ## 2. Authorize from the desktop application
 
-Start the application using your activated virtual environment.
+Open **Suno AI Music Project** from the applications menu or run:
 
 ```bash
-python suno-ai-music-project.py
+suno-ai-music-project
 ```
 
 ![Suno Music Project startup window showing the Suno account status and Connect / Refresh Models button](../images/suno-music-project/01-startup.png)
@@ -66,39 +57,32 @@ listens on `127.0.0.1:8767`.
 
 ## 3. Authorize from a terminal
 
-The terminal utility can establish the same account connection and list
-available MCP tools without generating music. Run it in the same virtual
-environment used by the application.
+The library CLI can establish the same account connection and verify your
+access to the library:
 
 ```bash
-python -m modules.suno_mcp
+suno-library login
 ```
 
 If authorization is required, complete the Suno sign-in in the browser opened by
 the command. The utility uses the browser preference saved by the desktop
-application. Once the callback and connection complete, the terminal displays a
-message such as:
+application. Once the callback and connection complete, the terminal displays:
 
 ```text
-Connected to Suno. Discovered <number> tools.
+Suno authorization and library access verified.
 ```
 
-The actual number varies with the tools available to the connected account.
-The utility also lists the tool names.
-
-You can press **Ctrl+C** in the terminal to stop a pending authorization.
-
-### Use the shared authorization with the library CLI
+Press **Ctrl+C** in the terminal to stop a pending authorization. Once
+authorized, you can list the songs in your library:
 
 ```bash
-python suno-library.py login
-python suno-library.py list
+suno-library list
 ```
 
 The CLI uses the same stored Chrome profile, credential file and callback port
-as the Music Project GUI. `python suno-library.py --no-browser login` uses
+as the Music Project GUI. `suno-library --no-browser login` uses
 the same manual redirect workflow below. Changing the browser profile does not
-replace an already authorized account. `python suno-library.py logout` removes
+replace an already authorized account. `suno-library logout` removes
 the local grant for both programs; it does not revoke the Suno-side grant or
 delete the local catalog. See the [library CLI manual](suno-library-user-manual.md).
 
@@ -108,11 +92,10 @@ Use this method when running the application on a remote Linux computer through
 SSH, or when the browser on your workstation cannot reach the remote
 application's loopback address.
 
-1. On the computer where the Suno Music Project will run, activate its Python
-   virtual environment and enter:
+1. On the computer where the Suno Music Project will run, enter:
 
    ```bash
-   python -m modules.suno_mcp --no-browser
+   suno-library --no-browser login
    ```
 
 2. Copy the authorization URL printed by the command and open it in your web
@@ -126,7 +109,7 @@ application's loopback address.
    query parameters.
 6. Paste it into the original terminal at the **Paste the final redirect URL:**
    prompt and press Enter. The terminal hides the pasted input.
-7. Wait for the successful connection message and list of MCP tools.
+7. Wait for confirmation that authorization and library access were verified.
 
 The redirect URL contains a short-lived authorization code. Paste it directly
 into the terminal that initiated the authorization and keep it out of chat
@@ -144,7 +127,7 @@ the default location is:
 
 If `XDG_DATA_HOME` is defined, the location is
 `$XDG_DATA_HOME/suno-ai-music/oauth.json`.
-To print the exact path used by your environment:
+To print the exact path from an activated source checkout:
 
 ```bash
 python -c 'from modules.suno_mcp import credentials_path; print(credentials_path())'
@@ -167,7 +150,7 @@ connection. To start a new authorization with another account:
 
 1. Close the Suno Music Project and finish any running terminal authorization.
 2. Move the existing credential file to a private backup location if you want
-   to preserve it. For example, on Linux:
+   to preserve it. For example, from an activated source checkout:
 
    ```bash
    oauth_file="$(python -c 'from modules.suno_mcp import credentials_path; print(credentials_path())')"
@@ -225,7 +208,7 @@ uses the official service URL published by Suno.
 | Port 8767 is already in use. | Cancel the other Suno sign-in attempt, or close the terminal that is running it. Then retry. On Linux, `ss -ltnp 'sport = :8767'` can help identify a listener. |
 | Automatic browser authorization does not return to the app. | Use a browser on the same computer as the application, or complete the manual terminal flow in section 4. The automatic callback waits up to ten minutes. |
 | The manual redirect URL is rejected. | Copy the complete final callback address from the current sign-in attempt and paste it into the terminal prompt. Restart authorization if the URL belongs to an earlier attempt. |
-| Suno authorization or response validation fails. | Verify your network connection, Suno account access, and shared Python dependencies. Retry with `python -m modules.suno_mcp` to see the connection result in the terminal. If saved authorization is invalid, follow the reauthorization procedure in section 5. |
+| Suno authorization or response validation fails. | Verify your network connection and Suno account access. Retry with `suno-library login` to see the connection result in the terminal. If saved authorization is invalid, follow the reauthorization procedure in section 5. |
 | The Suno model list is empty or outdated. | Click **Connect / Refresh Models** again. Model availability depends on the authorized account. |
 | Music generation fails after successful authorization. | Check the account's available credits and model access. Authentication and music generation are separate operations. |
 

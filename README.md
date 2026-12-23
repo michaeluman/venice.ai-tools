@@ -25,22 +25,22 @@ Third-party materials retain their respective licenses and rights.
 
 ## Included tools
 
-| Tool | Entry point | Purpose |
+| Tool | Installed command | Purpose |
 | --- | --- | --- |
-| Story Writer | `venice-ai-story-writer.py` | Write and revise long-form Markdown with Venice chat models. |
-| Image Generator | `venice-ai-image.py` | Generate image variants with model-aware dimensions, styles, and parameters. |
-| Image Editor | `venice-ai-image-edit.py` | Compare an original image with successive prompt-driven edits and export revisions. |
-| Image to Text | `venice-ai-image-to-text.py` | Describe local images with a selectable Venice vision model and a cost estimate. |
-| Character Editor | `venice-ai-character-editor.py` | Manage global and project-local characters, generate matching front, side and back views from text or reference images, and refine each image. |
-| Video Generator | `venice-ai-video.py` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
-| Video Project Builder | `venice-ai-video-project.py` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
-| Music Slideshow | `venice-ai-slideshow-project.py` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
-| Suno Music Project | `suno-ai-music-project.py` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
-| Suno Library CLI | `suno-library.py` | List and search your songs, export metadata and lyrics, and synchronize a local catalog using the shared Suno authorization. |
-| Audio Post-Processing | `venice-ai-audio-post-processing.py` | Import and position multiple recordings, isolate stems per recording, edit stereo waveforms, remix tracks and export audio. |
-| Classic Video Generator | `venice-ai-video-classic.py` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
-| Text to Speech | `venice-ai-tts.py` | Queue TXT and HTML documents for conversion to MP3. |
-| Model Listing Helper | `list-models.py` | Print model metadata matching Wan 2.7 from the Venice models endpoint. |
+| Story Writer | `venice-ai-story-writer` | Write and revise long-form Markdown with Venice chat models. |
+| Image Generator | `venice-ai-image` | Generate image variants with model-aware dimensions, styles, and parameters. |
+| Image Editor | `venice-ai-image-edit` | Compare an original image with successive prompt-driven edits and export revisions. |
+| Image to Text | `venice-ai-image-to-text` | Describe local images with a selectable Venice vision model and a cost estimate. |
+| Character Editor | `venice-ai-character-editor` | Manage global and project-local characters, generate matching front, side and back views from text or reference images, and refine each image. |
+| Video Generator | `venice-ai-video` | Build variable-length image-to-video or text-to-video projects from sequential clips. |
+| Video Project Builder | `venice-ai-video-project` | Build music videos with reusable scenes, vocal isolation, lyric SRT timing, title cards, previews, and captioned renders. |
+| Music Slideshow | `venice-ai-slideshow-project` | Turn WAV or MP3 soundtracks into still-image videos with reusable character references, FFmpeg transitions, title cards, and timed lyrics. |
+| Suno Music Project | `suno-ai-music-project` | Draft lyrics and music styles with Venice text models, generate songs with Suno, and maintain a portable music project. |
+| Suno Library CLI | `suno-library` | List and search your songs, export metadata and lyrics, and synchronize a local catalog using the shared Suno authorization. |
+| Audio Post-Processing | `venice-ai-audio-post-processing` | Import and position multiple recordings, isolate stems per recording, edit stereo waveforms, remix tracks and export audio. |
+| Classic Video Generator | `venice-ai-video-classic` | Build a fixed one-minute video from four Wan 2.7 image-to-video clips. |
+| Text to Speech | `venice-ai-tts` | Queue TXT and HTML documents for conversion to MP3. |
+| Model Listing Helper | `list-models` | Print model metadata matching Wan 2.7 from the Venice models endpoint. |
 
 For Python integration, reusable module APIs and example code, see the
 [Programming User Manual](docs/Programming%20User%20Manual.md).
@@ -53,25 +53,59 @@ For Python integration, reusable module APIs and example code, see the
 - FFmpeg and FFprobe on `PATH` for video and local audio processing (FFmpeg 4.4 or newer for the slideshow transition effects)
 - A desktop environment capable of running PySide6 applications
 
-Install FFmpeg on Ubuntu or Debian with:
+Install FFmpeg and Python's virtual environment support on Ubuntu or Debian:
 
 ```bash
-sudo apt install ffmpeg
+sudo apt install ffmpeg python3-venv
 ```
 
 ## Installation
 
-Clone the repository, create a virtual environment, and install the Python packages:
+### Install for the current Linux user
 
 ```bash
 git clone https://github.com/muman613/venice.ai-tools.git
 cd venice.ai-tools
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+python3 install.py
 ```
 
-The shared `requirements.txt` installs the Python dependencies for every application, including Suno's MCP client, Demucs for vocal and instrument separation, and faster-whisper for transcription.
+Enter an installation directory or press Enter to use
+`~/.local/share/venice-ai-tools` (under `$XDG_DATA_HOME` when set). The installer
+copies the applications and shared modules and installs `requirements.txt`
+in a private Python environment. The license texts and copyright notice are
+included in the installed `current/app` directory. Allow time and disk space
+for the PyTorch and Qt downloads. The installer runs with your regular user account.
+
+Open a new Bash terminal to use the commands listed above. For example, run
+`venice-ai-video-project` or `suno-library --help` from any directory. To use the
+commands in your existing terminal, run the shell command printed by the installer.
+
+Find the graphical tools by name in your applications menu. Each entry has
+a Venice or Suno icon. If your desktop has a configured Desktop folder, the
+installer also places shortcuts there. Some desktops require you to
+right-click a shortcut and select **Allow Launching** before its first use.
+Configure your Venice key or Suno authorization using the instructions below
+or in the application.
+
+To supply the destination directly, run
+`python3 install.py --destination "$HOME/Applications/Venice AI Tools"`.
+To update, close the applications, update your checkout, and rerun the installer
+with the same destination.
+
+### Run from a source checkout
+
+For development, create and activate a virtual environment from the
+repository root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+From the checkout, use `python <command>.py` for each command below. The shared
+requirements include Suno's MCP client, Demucs for vocal and
+instrument separation, and faster-whisper for transcription.
 
 ## Automated tests
 
@@ -117,7 +151,7 @@ The video applications ask for a key at startup when `VENICE_API_KEY` is not pre
 Start the application:
 
 ```bash
-python venice-ai-story-writer.py
+venice-ai-story-writer
 ```
 
 Use the Story Writer to develop prompts and produce long-form Markdown:
@@ -147,7 +181,7 @@ Story audio uses the same chunked Venice text-to-speech implementation as the st
 Start the application:
 
 ```bash
-python venice-ai-image.py
+venice-ai-image
 ```
 
 The application loads current image models and Venice style presets when an API key is available. To generate an image:
@@ -181,7 +215,7 @@ saving images and command-line operation, see the [Image Editor user manual](doc
 Start the standalone editor:
 
 ```bash
-python venice-ai-image-edit.py
+venice-ai-image-edit
 ```
 
 1. Select **Open Image** and choose a PNG, JPEG, or WebP file.
@@ -199,9 +233,9 @@ The original and generated revisions are held in memory for the current session.
 The same editing module works independently of the GUI:
 
 ```bash
-python venice-ai-image-edit.py --list-models
+venice-ai-image-edit --list-models
 
-python venice-ai-image-edit.py --input original.jpg --output edited.png \
+venice-ai-image-edit --input original.jpg --output edited.png \
     --model firered-image-edit \
     --prompt "Replace the gray sky with a warm sunset" \
     --prompt "Remove the telephone wires"
@@ -217,7 +251,7 @@ instructions to request a caption, alt text, or a transcription of visible
 text, then copy the response or save it as TXT.
 
 ```bash
-python venice-ai-image-to-text.py
+venice-ai-image-to-text
 ```
 
 See the [Image to Text user manual](docs/venice-ai-image-to-text-user-manual.md)
@@ -229,7 +263,7 @@ an image.
 Launch the standalone character generator and library manager.
 
 ```bash
-python venice-ai-character-editor.py
+venice-ai-character-editor
 ```
 
 You can also pass an existing video, slideshow or Suno music project JSON file on the command line, or choose **Open Project…** in the editor. Use **Global Library** for reusable characters and the project library for characters specific to that production. Video and slideshow projects offer a **Character Editor…** button and a character-library reload control.
@@ -254,7 +288,7 @@ See the [Character Editor user manual](docs/venice-ai-character-editor-user-manu
 Start the application:
 
 ```bash
-python venice-ai-video.py
+venice-ai-video
 ```
 
 This is the recommended video workflow. It supports both **Image-to-video** and **Text-to-video** modes and discovers current video models from `/api/v1/models?type=video`.
@@ -288,13 +322,13 @@ Some Seedance requests require explicit face-processing consent. If Venice retur
 Start the scene-queue workflow with:
 
 ```bash
-python venice-ai-video-project.py
+venice-ai-video-project
 ```
 
 Open an existing project directly by passing its JSON path:
 
 ```bash
-python venice-ai-video-project.py "/path/to/my-video.venice-video-project.json"
+venice-ai-video-project "/path/to/my-video.venice-video-project.json"
 ```
 
 For complete setup, authoring, generation, file-management, and troubleshooting
@@ -326,13 +360,13 @@ clips and quote only scenes that are missing or invalid.
 Launch the soundtrack-driven slideshow editor with:
 
 ```bash
-python venice-ai-slideshow-project.py
+venice-ai-slideshow-project
 ```
 
 To reopen a saved project directly, pass its JSON file:
 
 ```bash
-python venice-ai-slideshow-project.py "/path/to/song.venice-slideshow-project.json"
+venice-ai-slideshow-project "/path/to/song.venice-slideshow-project.json"
 ```
 
 Choose **Settings → Theme → Light** or **Dark** to change the appearance. The application remembers your choice.
@@ -368,21 +402,19 @@ For account sign-in, remote authorization, and credential management, see the
 [Suno OAuth setup guide](docs/suno-oauth-setup.md).
 
 The music project application uses [Suno's official MCP service](https://suno.com/mcp)
-and OAuth authorization through your existing Suno account. Install the suite's
-Python dependencies and start the GUI with:
+and OAuth authorization through your existing Suno account. Start the GUI:
 
 ```bash
-pip install -r requirements.txt
-python suno-ai-music-project.py
+suno-ai-music-project
 ```
 
 Select **Connect / Refresh Models** to sign in to Suno and load the models available
 on your account. In **Settings → Suno Authorization Browser…**, select a Google
 Chrome profile to use for future logins or choose the system default browser.
 Use **Cancel Connection** to stop a pending browser sign-in. OAuth credentials are stored privately in the user's local data
-directory, outside the projects. For terminal setup, run `python -m modules.suno_mcp`.
-If the browser is on another computer, add `--no-browser` and paste the callback
-address into the terminal after completing the browser sign-in.
+directory, outside the projects. For terminal setup, run `suno-library login`.
+If the browser is on another computer, run `suno-library --no-browser login`
+and paste the callback address into the terminal after completing sign-in.
 
 Use **New Project** to select a name and parent folder, then enter a description
 in Simple mode or lyrics and style in Custom mode. Choose MP3, WAV, or both,
@@ -421,7 +453,7 @@ Select a saved take to play it in the GUI or open the project folder.
 Start the application:
 
 ```bash
-python venice-ai-audio-post-processing.py
+venice-ai-audio-post-processing
 ```
 
 1. Select **Project → New Project…** or **New from audio…**, choose one or more recordings, and select a destination parent folder for a portable audio project. Use **Import audio tracks…** to add more files.
@@ -442,12 +474,12 @@ Use the same Suno account and saved Chrome profile configured in the Music
 Project GUI to browse your complete finished-song library from a terminal.
 
 ```bash
-python suno-library.py login
-python suno-library.py list
-python suno-library.py search "A Perfect World"
-python suno-library.py export --format csv -o songs.csv
-python suno-library.py sync --with-lyrics
-python suno-library.py list --offline
+suno-library login
+suno-library list
+suno-library search "A Perfect World"
+suno-library export --format csv -o songs.csv
+suno-library sync --with-lyrics
+suno-library list --offline
 ```
 
 The CLI makes read-only requests; it does not generate or download songs.
@@ -463,7 +495,7 @@ account switching, exports, and offline catalog usage.
 Start the classic workflow:
 
 ```bash
-python venice-ai-video-classic.py
+venice-ai-video-classic
 ```
 
 This legacy, model-specific workflow always creates a one-minute video as four sequential 15-second, 1080p Wan 2.7 image-to-video clips:
@@ -486,7 +518,7 @@ Use `venice-ai-video.py` for new projects that need live model selection, text-t
 Start the application:
 
 ```bash
-python venice-ai-tts.py
+venice-ai-tts
 ```
 
 Convert one or more `.txt`, `.md`, `.html`, or `.htm` files to MP3. The app extracts readable text from UTF-8 Markdown before generating speech.
@@ -500,14 +532,16 @@ Convert one or more `.txt`, `.md`, `.html`, or `.htm` files to MP3. The app extr
 
 Files are processed in order on a background thread. Long documents are split into request-sized chunks, converted, and combined into one MP3 per input file. The queue reports pending, running, completed, and failed items. Select a completed item and use **Play**, **Pause**, or **Stop** for local playback.
 
-Diagnostics are written to `venice-ai-tts.log`. The selected model, voice, input location, and output directory are remembered between runs.
+Diagnostics are written to `venice-ai-tts.log` in the installation directory
+(the repository root when running from source). The selected model, voice,
+input location, and output directory are remembered between runs.
 
 ## Model listing helper
 
 Run the command-line helper with an exported API key:
 
 ```bash
-python list-models.py
+list-models
 ```
 
 Despite its general name, this script currently filters the models response and prints formatted JSON only for entries whose metadata matches Wan 2.7. It is useful for inspecting the live fields, constraints, and identifiers returned for those models.
@@ -515,7 +549,7 @@ Despite its general name, this script currently filters the models response and 
 To save the output for inspection:
 
 ```bash
-python list-models.py > wan-2.7-models.json
+list-models > wan-2.7-models.json
 ```
 
 ## Optional environment variables
@@ -542,7 +576,7 @@ Set overrides before launching an application, for example:
 ```bash
 export VENICE_VIDEO_TIMEOUT=2400
 export VENICE_TTS_CHUNK_SIZE=1500
-python venice-ai-video.py
+venice-ai-video
 ```
 
 ## Troubleshooting

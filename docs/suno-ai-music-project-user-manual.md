@@ -30,19 +30,12 @@ To generate music, use an account with access to the [Suno MCP service](https://
 To use Venice for songwriting, you also need a Venice API key and available
 inference credits.
 
-From the repository root, create a virtual environment and install the
-suite's shared Python dependencies.
+Follow the [suite installation guide](../README.md#installation), then open
+**Suno AI Music Project** from the applications menu or run:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python suno-ai-music-project.py
+suno-ai-music-project
 ```
-
-If you have already installed the music application in a virtual environment,
-activate that environment and launch the script. Use the same dependency file
-when updating an existing installation.
 
 ![The initial Suno music project window with the project creation and account controls available](../images/suno-music-project/01-startup.png)
 
@@ -88,17 +81,16 @@ The client stores its credentials privately outside the project directory, at
 `XDG_DATA_HOME` is configured, it uses that directory instead. Later connections
 reuse the saved authorization and refresh tokens as needed.
 
-For initial authorization from a terminal, run the following command in the
-application's virtual environment.
+For initial authorization from a terminal, run:
 
 ```bash
-python -m modules.suno_mcp
+suno-library login
 ```
 
 If the sign-in browser is on another computer, run the manual authorization flow.
 
 ```bash
-python -m modules.suno_mcp --no-browser
+suno-library --no-browser login
 ```
 
 Open the authorization URL printed by the command in your browser. After sign-in,
@@ -106,8 +98,8 @@ copy the final redirected URL and paste it into the terminal prompt on the
 computer running the command. The browser may report that it cannot reach
 `127.0.0.1` because the callback belongs to the remote application's computer.
 The URL contains a one-time authorization code. Treat it as a credential and
-paste it directly into that terminal. The command reports the number of available
-MCP tools once authorization succeeds.
+paste it directly into that terminal. The command confirms authorization and
+library access once it connects.
 
 ### Venice API key
 
@@ -385,7 +377,7 @@ together. Use **Open Project…** to reopen the saved document, or pass its path
 when starting the application.
 
 ```bash
-python suno-ai-music-project.py \
+suno-ai-music-project \
   "$HOME/Music/Projects/Northern-Lights/Northern-Lights.suno-music-project.json"
 ```
 
@@ -420,4 +412,4 @@ Venice AI Video Project when you are ready to develop a music video.
 
 ## Browse your existing songs from the terminal
 
-The [Suno Library CLI](suno-library-user-manual.md) reuses this application's saved authorization browser and credentials. Run `python suno-library.py list` from the suite environment to view completed songs, or export metadata and lyrics for other projects without generating music.
+The [Suno Library CLI](suno-library-user-manual.md) reuses this application's saved authorization browser and credentials. Run `suno-library list` to view completed songs, or export metadata and lyrics for other projects without generating music.

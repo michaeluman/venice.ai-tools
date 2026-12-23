@@ -12,14 +12,11 @@ its extracted stems and timeline position.
 
 ## Installation and launch
 
-From the repository root, activate the shared Python environment and install
-the existing dependencies:
+Follow the [suite installation guide](../README.md#installation), then open
+**Venice AI Audio Post-Processing** from the applications menu or run:
 
 ```bash
-source .venv/bin/activate
-pip install -r requirements.txt
-sudo apt install ffmpeg
-python venice-ai-audio-post-processing.py
+venice-ai-audio-post-processing
 ```
 
 The application uses FFmpeg, FFprobe, NumPy, PySide6, PyQtGraph and Demucs. The first
@@ -235,9 +232,10 @@ exports. Store project recordings and generated media outside the repository.
 
 - **FFmpeg missing:** Install FFmpeg and confirm that `ffmpeg -version` and
   `ffprobe -version` work in the active terminal.
-- **Demucs failure:** Activate the shared virtual environment. Confirm that
-  `python -m demucs --help` works. The first use requires model weights; check
-  the network connection or retry after installing the shared dependencies.
+- **Demucs failure:** Verify Demucs with
+  `"<install-directory>/current/venv/bin/python" -m demucs --help`. For a source
+  checkout, use its virtual environment's Python. The first use requires model
+  weights. Check the network connection or retry after installing the shared dependencies.
 - **No audible tracks:** Unmute a track or change the solo selections.
 - **Output sounds unchanged:** Render the mix again after editing it. The
   previous preview remains available until a new one is rendered.

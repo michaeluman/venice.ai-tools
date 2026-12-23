@@ -24,13 +24,10 @@ Before starting, you need:
 - Demucs and faster-whisper, included in `requirements.txt`, for optional vocal
   isolation and automatic subtitle timing.
 
-From the repository root, a typical setup is:
+Follow the [suite installation guide](../README.md#installation). To make
+your Venice key available when launching from a terminal, export it there:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-sudo apt install ffmpeg             # Ubuntu or Debian
 export VENICE_API_KEY="your-api-key"
 ```
 
@@ -41,16 +38,16 @@ current run.
 
 ## 2. Start the application
 
-Run this command from the repository root:
+Open **Venice AI Video Project Builder** from the applications menu or run:
 
 ```bash
-python venice-ai-video-project.py
+venice-ai-video-project
 ```
 
 To open a saved project directly, pass its JSON filename to the application:
 
 ```bash
-python venice-ai-video-project.py "/path/to/my-video.venice-video-project.json"
+venice-ai-video-project "/path/to/my-video.venice-video-project.json"
 ```
 
 When you launch without a filename, choose **New Project** or **Open Project…**. The new-project wizard
