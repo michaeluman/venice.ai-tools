@@ -126,6 +126,34 @@ generation requests.
 This makes it especially attractive for lyric videos, illustrated ballads,
 concept albums, acoustic performances, and frequent music releases.
 
+## Assemble and edit finished media
+
+The **Non-linear Video Editor (NLVE)** brings existing video clips, still
+images, voice recordings and music together on an editable multitrack
+timeline. Its media bin keeps source files available for reuse. Place and
+trim clips with timing dialogs or drag them to new positions on the timeline.
+Create additional video, still, audio and subtitle tracks, add solid colors and
+text title cards, and apply per-clip visual effects. Split clips at the
+playhead or remove a time interval across all tracks with a ripple cut.
+
+The editor mixes embedded video sound with independent mono or stereo audio
+clips, supports SRT subtitle import and prepares a track-based playback preview
+that loads silently until the user starts playback. On/Off and Solo controls
+switch picture, audio and subtitle lanes live. Solo is a temporary audition,
+while saved enable settings determine the export. The Audio Mixer adjusts each
+video or audio lane’s gain and stereo balance during playback. Individual
+clips can have audio fade-in, fade-out and convolution reverb, with all
+settings retained in the editable project and applied to the export.
+Save an editable JSON timeline and export an H.264/AAC MP4 at the chosen
+dimensions. All processing takes place locally with FFmpeg.
+
+![Non-linear Video Editor with a rendered preview and five timeline tracks](../images/nonlinear-video-editor/editor.png)
+
+*A short test production with a video, still image, stereo recording, timed
+subtitles and individual track controls.*
+
+See the [Non-linear Video Editor user manual](venice-ai-nlve-user-manual.md).
+
 ## A creative toolkit for every stage of production
 
 ### Develop stories and narratives
