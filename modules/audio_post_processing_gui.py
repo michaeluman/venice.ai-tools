@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 import tempfile
 import threading
@@ -72,7 +73,7 @@ def _spin(minimum, maximum, suffix="", *, integer=False):
 class AudioPostProcessingWindow(QMainWindow):
     """Standalone mixer for original recordings and Demucs-separated audio stems."""
 
-    def __init__(self):
+    def __init__(self, project_path=None):
         super().__init__()
         self.project = None
         self.worker = None
@@ -103,6 +104,8 @@ class AudioPostProcessingWindow(QMainWindow):
         self.player.samplesReady.connect(self.spectrum.append_samples)
         self.player.playingChanged.connect(self._playback_state_changed)
         self._refresh_controls()
+        if project_path is not None:
+            self._load_project(project_path)
 
     def _build_ui(self):
         self._build_menus()
@@ -815,11 +818,14 @@ class AudioPostProcessingWindow(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(self, "Open audio project", "", "Audio project (project.json);;JSON (*.json)")
         if path:
-            try:
-                self._apply_project(AudioProject.load(path))
-                self.status.setText("Project opened.")
-            except Exception as exc:
-                QMessageBox.critical(self, "Open failed", str(exc))
+            self._load_project(path)
+
+    def _load_project(self, path):
+        try:
+            self._apply_project(AudioProject.load(path))
+            self.status.setText("Project opened.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Open failed", str(exc))
 
     def _separate(self):
         model = self.model_combo.currentData()
@@ -1167,12 +1173,15 @@ class AudioPostProcessingWindow(QMainWindow):
             event.accept()
 
 
-def main():
-    """Start the local audio post-processing desktop application."""
-    app = QApplication(sys.argv)
+def main(argv=None):
+    """Start Audio Post-Processing, optionally with a native project document."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", nargs="?", type=Path, help="Existing audio project.json to open")
+    args = parser.parse_args(argv)
+    app = QApplication(sys.argv[:1])
     app.setApplicationName("Audio Post-Processing")
     app.setStyle("Fusion")
     app.setPalette(theme_palette("dark"))
-    window = AudioPostProcessingWindow()
+    window = AudioPostProcessingWindow(args.project)
     window.show()
     return app.exec()

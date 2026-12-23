@@ -62,6 +62,15 @@ files so alignment can be revised without repeating generation. See the
 *The Suno Music Project keeps songwriting, alternate performances, and file
 downloads together. Screenshot from the application's offline demonstration.*
 
+## Keep a music video production together
+
+The **Production Project** manager brings a downloaded Suno take and its
+generation lyrics into one portable folder. Open the recording in Audio
+Post-Processing and publish successive mixes, then build an editable
+NLVE timeline from the mix you choose. The timeline keeps that WAV and
+its imported visuals when the production folder moves. See the
+[Production Project user manual](venice-ai-production-user-manual.md).
+
 ## Enhance a recorded or generated performance
 
 The **Audio Post-Processing** app brings local stem separation, waveform

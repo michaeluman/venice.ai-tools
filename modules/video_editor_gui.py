@@ -16,7 +16,7 @@ from PySide6.QtGui import QAction, QColor, QImage, QKeySequence, QPainter, QPen,
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
     QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QSplitter, QTextEdit, QToolBar, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -587,8 +587,10 @@ class PreviewScreen(QLabel):
 class VideoEditorWindow(QMainWindow):
     """Media bin, project controls, timeline editing and preview playback workspace."""
 
-    def __init__(self, project_path=None):
+    def __init__(self, project_path=None, *, production_root=None, lyrics_path=None):
         super().__init__()
+        self.production_root = Path(production_root).resolve() if production_root else None
+        self.lyrics_path = Path(lyrics_path) if lyrics_path else None
         self.project = VideoEditorProject()
         self.project_file = None
         self.saved_project = copy.deepcopy(self.project)
@@ -635,10 +637,12 @@ class VideoEditorWindow(QMainWindow):
         bar = QToolBar("Editing tools")
         bar.setMovable(False)
         self.addToolBar(bar)
-        self._action(file_menu, "New", self._new, "Ctrl+N")
-        self._action(file_menu, "Open…", self._open, "Ctrl+O", bar)
+        if self.production_root is None:
+            self._action(file_menu, "New", self._new, "Ctrl+N")
+            self._action(file_menu, "Open…", self._open, "Ctrl+O", bar)
         self._action(file_menu, "Save", self._save, "Ctrl+S", bar)
-        self._action(file_menu, "Save as…", self._save_as, "Ctrl+Shift+S")
+        if self.production_root is None:
+            self._action(file_menu, "Save as…", self._save_as, "Ctrl+Shift+S")
         self._action(file_menu, "Output size…", self._output_size)
         self._action(file_menu, "Quit", self.close, "Ctrl+Q")
         self.undo_action = self._action(edit_menu, "Undo", self._undo, "Ctrl+Z")
@@ -659,6 +663,8 @@ class VideoEditorWindow(QMainWindow):
         self._action(lane_menu, "Remove track", self._remove_track)
         self._action(clip_menu, "Color screen…", lambda: self._generated("color"), toolbar=bar)
         self._action(clip_menu, "Title card…", lambda: self._generated("title"), toolbar=bar)
+        if self.lyrics_path is not None:
+            self._action(clip_menu, "View Production Lyrics…", self._view_production_lyrics)
         self._action(clip_menu, "Subtitle…", lambda: self._generated("subtitle"), toolbar=bar)
         self._action(clip_menu, "Import SRT…", self._import_srt)
         self._action(clip_menu, "Edit selected clip…", self._edit_selected, "Return")
@@ -1030,6 +1036,9 @@ class VideoEditorWindow(QMainWindow):
 
     def _save(self):
         if self.project_file is None:
+            if self.production_root is not None:
+                self._error("Reopen the timeline from the production project.")
+                return False
             return self._save_as()
         return self._write_project(self.project_file)
 
@@ -1049,6 +1058,10 @@ class VideoEditorWindow(QMainWindow):
 
     def _write_project(self, path):
         try:
+            if self.production_root is not None:
+                for asset in self.project.assets:
+                    if not Path(asset.path).resolve().is_relative_to(self.production_root):
+                        raise ValueError(f"Relink this source to keep the timeline portable: {asset.path}")
             self.project.save(path)
         except Exception as exc:
             self._error(exc)
@@ -1068,6 +1081,16 @@ class VideoEditorWindow(QMainWindow):
             candidate.width, candidate.height = options[labels.index(text)]
             self._commit(candidate)
 
+    def _probe_media(self, path, *, kind=None):
+        if self.production_root is not None:
+            from modules.production_project import import_editor_media
+
+            return import_editor_media(self.production_root, path, kind=kind)
+        asset = probe_asset(path)
+        if kind is not None and asset.kind != kind:
+            raise ValueError("The replacement must have the same media type.")
+        return asset
+
     def _import(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Import media files", "",
                                                 "Media (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.mpg "
@@ -1081,7 +1104,7 @@ class VideoEditorWindow(QMainWindow):
         try:
             for path in paths:
                 try:
-                    candidate.add_asset(probe_asset(path))
+                    candidate.add_asset(self._probe_media(path))
                 except Exception as exc:
                     errors.append(f"{Path(path).name}: {exc}")
         finally:
@@ -1109,9 +1132,7 @@ class VideoEditorWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Choose replacement source", asset.path)
         if path:
             try:
-                replacement = probe_asset(path)
-                if replacement.kind != asset.kind:
-                    raise ValueError("The replacement must have the same media type.")
+                replacement = self._probe_media(path, kind=asset.kind)
                 candidate = copy.deepcopy(self.project)
                 candidate.assets = [replace(replacement, id=asset.id) if a.id == asset.id else a
                                     for a in candidate.assets]
@@ -1157,6 +1178,24 @@ class VideoEditorWindow(QMainWindow):
                 if generated != "subtitle":
                     kinds = ("still", "video")
             self._clip_dialog(kinds, asset=asset, clip=clip, generated=generated)
+
+    def _view_production_lyrics(self):
+        try:
+            lyrics = self.lyrics_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            self._error(exc)
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Production Lyrics")
+        dialog.resize(520, 440)
+        layout = QVBoxLayout(dialog)
+        viewer = QPlainTextEdit(lyrics)
+        viewer.setReadOnly(True)
+        layout.addWidget(viewer)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def _import_srt(self):
         tracks = [track for track in self.project.tracks if track.kind == "subtitle"]
@@ -1386,6 +1425,9 @@ class VideoEditorWindow(QMainWindow):
             self.screen.clear_frame("Rendering preview…")
         else:
             suggested = self.project_file.with_suffix(".mp4") if self.project_file else Path("output.mp4")
+            if self.production_root is not None and self.project_file is not None:
+                name = self.project_file.name.removesuffix(".nlve.json")
+                suggested = self.production_root / "exports" / f"{name}.mp4"
             path, _ = QFileDialog.getSaveFileName(self, "Render video", str(suggested), "MP4 video (*.mp4)")
             if not path:
                 return
@@ -1466,15 +1508,23 @@ class VideoEditorWindow(QMainWindow):
 
 
 def main(argv=None):
-    """Start NLVE with an optional native timeline."""
+    """Start NLVE with an optional native timeline and production directory."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?", type=Path, help="Existing NLVE timeline to open")
+    parser.add_argument("--production-root", type=Path, help="Keep imported media inside this production")
+    parser.add_argument("--lyrics", type=Path, help="Read-only lyrics from the selected production take")
     args = parser.parse_args(argv)
+    if args.production_root is not None:
+        if args.project is None or args.project.resolve().parent != args.production_root.resolve():
+            parser.error("A production timeline must be saved directly in the production root.")
+    if args.lyrics is not None:
+        if args.production_root is None or not args.lyrics.resolve().is_relative_to(args.production_root.resolve()):
+            parser.error("Production lyrics must belong to the production directory.")
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Non-linear Video Editor")
     app.setStyle("Fusion")
     app.setPalette(theme_palette("dark"))
-    window = VideoEditorWindow(args.project)
+    window = VideoEditorWindow(args.project, production_root=args.production_root, lyrics_path=args.lyrics)
     fit_window_to_available_screen(window, center=True)
     window.show()
     return app.exec()

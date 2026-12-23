@@ -26,6 +26,16 @@ The media bin is on the left, the program preview is in the center, and the
 selected clip's properties are on the right. The shared timeline is below
 these panels. Drag the splitter handles to resize the panels.
 
+To open an existing timeline at startup, pass its `.nlve.json` path to
+`python venice-ai-nlve.py`. For a timeline inside a
+[Production Project](venice-ai-production-user-manual.md), use **Open NLVE
+Timeline** in the production window. That starts the timeline with the chosen
+mix and copies external media imports into the production. **Clips → View
+Production Lyrics…** displays lyrics when they were available at import.
+**Project → Save**
+saves the current production timeline, and **Render MP4…** starts in
+`exports/`.
+
 ## Import and place media
 
 1. Select **Import media…** (Ctrl+I) and choose one or more files. The bin lists
@@ -47,7 +57,7 @@ MKV, WebM, WAV, MP3, FLAC, M4A and Ogg) and still images readable by Pillow
 FFmpeg build supports them. Mono and stereo audio sources both use the same
 audio tracks and mix to stereo in the output.
 
-The original media files are referenced from their existing locations.
+The standalone editor references original media from its existing locations.
 Importing and trimming clips does not modify them. Choose **Media → Relink
 selected asset…** if a file has moved. The replacement must have the same
 media type and support all the source intervals already on the timeline.
